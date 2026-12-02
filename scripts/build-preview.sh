@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 rm -rf dist
-EXPO_OFFLINE=1 EXPO_PUBLIC_SEED="${SEED:-0}" npx expo export --platform web
+EXPO_OFFLINE=1 EXPO_PUBLIC_SEED="${SEED:-0}" npx expo export --platform web --clear
 mv dist/_expo/static/js/web/index-*.js dist/app.js
 rm -rf dist/_expo dist/metadata.json
 cp web/manifest.webmanifest web/sw.js web/icon-192.png web/icon-512.png web/apple-touch-icon.png dist/
