@@ -36,5 +36,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
+      # 업로드 직후 바로 배포하면 GitHub가 업로드를 못 찾는 일이 가끔 있어 잠깐 기다림
+      - run: sleep 15
       - id: deployment
         uses: actions/deploy-pages@v4
