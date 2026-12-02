@@ -469,6 +469,8 @@ function ledgerSettingsApply(st, op) {
  *   formulas(sheet)  → 수식 2차원 배열 ('' = 수식 없음)
  *   write(sheet, r, c, v), deleteCells(sheet, r, c, nr, nc)   (r, c는 1부터)
  */
+var LEDGER_GAP = 10; // 표 중간에 이만큼까지의 빈 줄은 건너뛰고 계속 읽음
+
 var LEDGER_TABLES = {
   income: { sheet: 'asset', headers: ['월', '대분류', '소분류', '내용', '금액', '일자', '비고'], keys: ['month', 'major', 'person', 'memo', 'amount', 'date', 'note'] },
   transfer: { sheet: 'asset', headers: ['월', '이체자', '이체금액', '이체일자', '비고'], keys: ['month', 'who', 'amount', 'date', 'note'] },
@@ -518,19 +520,27 @@ function ledgerTable(wb, key, names) {
   if (!grid) return null;
   var h = ledgerFindHeader(grid, spec.headers);
   if (!h) return null;
+  // 위에서부터 읽되, 중간의 빈 줄은 건너뜀 (빈 줄이 LEDGER_GAP줄 넘게 이어지면 표가 끝난 것으로 봄)
   var rows = [];
+  var blank = 0;
+  var last = h.r; // 마지막으로 내용이 있던 줄 → 새 기록은 그 바로 아래
   for (var r = h.r + 1; r <= grid.length; r++) {
     var cells = spec.headers.map(function (_, i) {
       return ledgerCell(grid, r, h.c + i);
     });
-    if (cells.every(function (v) { return ledgerStr(v) === ''; })) break;
+    if (cells.every(function (v) { return ledgerStr(v) === ''; })) {
+      if (++blank > LEDGER_GAP) break;
+      continue;
+    }
+    blank = 0;
+    last = r;
     var rec = { row: r };
     spec.keys.forEach(function (k, i) {
       rec[k] = k === 'month' || k === 'amount' ? ledgerNum(cells[i]) : k === 'date' ? ledgerDateStr(cells[i]) : ledgerStr(cells[i]);
     });
     rows.push(rec);
   }
-  return { key: key, sheet: sheet, spec: spec, h: h, rows: rows };
+  return { key: key, sheet: sheet, spec: spec, h: h, rows: rows, last: last };
 }
 
 function ledgerTableRecordValues(t, rec) {
@@ -543,7 +553,7 @@ function ledgerTableRecordValues(t, rec) {
 function ledgerTableAdd(wb, names, key, rec) {
   var t = ledgerTable(wb, key, names);
   if (!t) throw new Error("'" + LEDGER_TABLES[key].headers.join(' | ') + "' 표를 찾지 못했어요");
-  var row = t.h.r + 1 + t.rows.length;
+  var row = t.last + 1; // 진짜 맨 아래 (중간 빈 줄은 그대로 둠)
   ledgerTableRecordValues(t, rec).forEach(function (v, i) {
     wb.write(t.sheet, row, t.h.c + i, v);
   });

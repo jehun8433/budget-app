@@ -297,6 +297,27 @@ test('한 번에 여러 작업 (상품권 사용 기록 + 잔액 빼기)', () =>
   assert.equal(assetSh.formulas['7,9'], '=27000000+500000-100000');
 });
 
+test('아래로 쌓이는 표: 중간 빈 줄을 건너뛰고 읽고, 새 기록은 진짜 맨 아래에', () => {
+  const before = call({ action: 'data' }).data.income.rows.length;
+  const last = Math.max(...call({ action: 'data' }).data.income.rows.map((x) => x.row));
+  // 빈 줄 2개 띄우고 손으로 한 줄 추가
+  [12, '상여금', '서연', '연말 상여', 500000, d('2026-12-20'), ''].forEach((v, i) => assetSh.set(last + 3, 13 + i, v));
+  let r = call({ action: 'data' });
+  assert.equal(r.data.income.rows.length, before + 1, '빈 줄 아래도 읽음');
+  r = call({ action: 'table.add', table: 'income', record: { month: 12, major: '급여', person: '민준', memo: '테스트', amount: 1000, date: '2026-12-21', note: '' } });
+  assert.equal(r.result.row, last + 4, '빈 줄을 채우지 않고 맨 아래에');
+  assert.equal(assetSh.get(last + 1, 13), '', '중간 빈 줄은 그대로');
+  // 빈 줄이 10줄 넘게 이어지면 그 아래는 다른 내용으로 봄
+  assetSh.set(last + 20, 14, '다른 메모');
+  assert.equal(call({ action: 'data' }).data.income.rows.length, before + 2);
+});
+
+test('지출 표는 그대로 위쪽(최신 달)에 들어간다', () => {
+  const r = call({ action: 'add', entry: { date: '2027-01-09', major: '통신비', minor: '핸드폰', memo: '', amount: 30000, payer: '민준', method: '경남' } });
+  assert.equal(r.data.months[0].month, 1, '맨 위 묶음이 1월');
+  assert.ok(r.result.row < r.data.months[1].rows[0].row, '12월 묶음보다 위');
+});
+
 test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {
   const before = net.calls;
   call({ action: 'data' });
