@@ -24,6 +24,7 @@ export interface LedgerData {
   managed?: boolean; // 시트의 '앱설정' 탭에서 목록을 관리 중 (시트 코드 v3 이상)
   autoUpdate?: boolean; // 시트 코드가 자동 업데이트(불러오기)판인지
   logicVersion?: number;
+  sheetName?: string; // 지출 표가 있는 탭 이름
 }
 
 export type ListKind = 'category' | 'payer' | 'method';

@@ -142,6 +142,22 @@ test('받아 둔 코드도 없고 인터넷도 안 되면 알기 쉬운 오류',
   assert.equal(r.code, 'LOGIC_UNAVAILABLE');
 });
 
+test('스크립트 속성 SHEET_NAME으로 쓸 탭을 고른다', () => {
+  const a = makeSheet();
+  const b = makeSheet();
+  b.name = '2027';
+  b.set(3, K + 3, '새 탭 관리비');
+  const env = loadScript([a, b], { PIN: '1234' });
+  let r = env.post({ pin: '1234', action: 'data' });
+  assert.equal(r.data.sheetName, '가계부', '기본은 가장 왼쪽 탭');
+  env.props.SHEET_NAME = '2027';
+  r = env.post({ pin: '1234', action: 'data' });
+  assert.equal(r.data.sheetName, '2027');
+  assert.equal(r.data.months[0].rows[0].memo, '새 탭 관리비');
+  env.props.SHEET_NAME = '없는탭';
+  assert.match(env.post({ pin: '1234', action: 'data' }).error, /없어요/);
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));

@@ -3,8 +3,11 @@
  */
 var LEDGER_LOGIC_VERSION = 4;
 
-// 지출 표가 있는 탭 이름. 비워 두면 '월 | 대분류 | 소분류 ...' 제목 줄이 있는 탭을 자동으로 찾아요.
-var SHEET_NAME = '';
+// 지출 표가 있는 탭: 스크립트 속성 'SHEET_NAME'에 탭 이름을 적으면 그 탭을 써요.
+// 비워 두면 '월 | 대분류 | 소분류 ...' 제목 줄이 있는 탭 중 가장 왼쪽 탭을 자동으로 찾아요.
+function sheetName_() {
+  return String(PropertiesService.getScriptProperties().getProperty('SHEET_NAME') || '').trim();
+}
 
 function handleGet_(e) {
   // 주소 확인용. 데이터는 PIN과 함께 POST로만 내려줘요.
@@ -93,6 +96,7 @@ function loadData_() {
   var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
   d.logicVersion = LEDGER_LOGIC_VERSION;
   d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
+  d.sheetName = ctx.name;
   return d;
 }
 
@@ -189,12 +193,14 @@ function findHeader_(sh) {
 
 function context_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var sheets = SHEET_NAME ? [ss.getSheetByName(SHEET_NAME)] : ss.getSheets();
+  var name = sheetName_();
+  if (name && !ss.getSheetByName(name)) throw new Error("스크립트 속성 SHEET_NAME에 적힌 '" + name + "' 탭이 없어요");
+  var sheets = name ? [ss.getSheetByName(name)] : ss.getSheets();
   for (var i = 0; i < sheets.length; i++) {
     var sh = sheets[i];
     if (!sh) continue;
     var hdr = findHeader_(sh);
-    if (hdr) return { sheet: sh, adapter: adapter_(ss, sh, hdr) };
+    if (hdr) return { sheet: sh, name: sh.getName(), adapter: adapter_(ss, sh, hdr) };
   }
   throw new Error("시트에서 '월 | 대분류 | 소분류 | 내용 | 금액 | 결제일자 | 결제자 | 결제수단' 제목 줄을 찾지 못했어요");
 }

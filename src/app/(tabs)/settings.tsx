@@ -115,7 +115,12 @@ export default function Settings() {
         )}
 
         <Group title="연결">
-          <ListRow title="연결 상태" rightText={isSheet ? '구글시트 연결됨' : '체험 모드'} rightColor={isSheet ? colors.green : colors.orange} />
+          <ListRow
+            title="연결 상태"
+            sub={isSheet && L.data?.sheetName ? `'${L.data.sheetName}' 탭을 쓰고 있어요` : undefined}
+            rightText={isSheet ? '구글시트 연결됨' : '체험 모드'}
+            rightColor={isSheet ? colors.green : colors.orange}
+          />
           <ListRow title={isSheet ? '다른 시트 연결하기' : '내 구글시트 연결하기'} chevron onPress={() => router.push('/setup')} />
           <ListRow title="새로고침" sub="상대방이 입력한 내역 불러오기" chevron onPress={L.refresh} />
           <ListRow title="연결 해제" titleColor={colors.red} onPress={() => setSheet('disconnect')} />
