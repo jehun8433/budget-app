@@ -1119,7 +1119,7 @@ function respond_(fn) {
 function loadData_() {
   var ctx = context_();
   var rows = ledgerParse(ctx.adapter.read());
-  var d = ledgerDataBlocks(ledgerMerged(ctx.tabs), 13, readSettings_(settingsSheet_(ctx, rows), ctx));
+  var d = ledgerDataBlocks(ledgerMerged(ctx.tabs), 36, readSettings_(settingsSheet_(ctx, rows), ctx));
   d.ledgerTabs = ctx.tabs.map(function (t) {
     return { name: t.name, year: ledgerTabYear(t), named: !!t.year };
   });

@@ -155,7 +155,7 @@ export function demoBackend(): Backend {
   };
   const data = (): LedgerData => {
     const sorted = core.ledgerSortTabs(tabs);
-    const d = core.ledgerDataBlocks(core.ledgerMerged(sorted), 13, settings);
+    const d = core.ledgerDataBlocks(core.ledgerMerged(sorted), 36, settings);
     const x = core.ledgerExtras(wb, names());
     // 체험 모드는 시트 수식 계산이 없으니 총자금을 직접 더함
     if (x.assets) {
