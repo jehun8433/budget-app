@@ -149,6 +149,13 @@ function loadData_() {
   d.assets = extras.assets;
   d.events = extras.events;
   d.vouchers = extras.vouchers;
+  // 자산기록 탭: 없으면 만들고, 이번 달 총자금을 기록 (바뀌었을 때만 씀)
+  try {
+    snapshotSheet_();
+    d.snapshots = ledgerSnapshotSync(workbook_(), tabNames_(ctx), extras.assets, Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
+  } catch (err) {
+    d.snapshots = [];
+  }
   d.logicVersion = LEDGER_LOGIC_VERSION;
   d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
   d.sheetName = ctx.name;
@@ -161,6 +168,7 @@ function tabNames_(ctx) {
   return {
     asset: String(props.getProperty('ASSET_SHEET') || '자금현황').trim(),
     event: String(props.getProperty('EVENT_SHEET') || '경조사').trim(),
+    snap: '자산기록',
     ledger: (ctx || context_()).name, // 가장 최근 지출 탭 (A~H열 상품권 사용 표)
     ledgers: (ctx || context_()).tabs.map(function (t) {
       return t.name;
@@ -212,6 +220,19 @@ function workbook_() {
       delete cache[name];
     },
   };
+}
+
+/* ===== 자산기록 탭 (총자금 추이) ===== */
+function snapshotSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName('자산기록');
+  if (!sh) {
+    sh = ss.insertSheet('자산기록');
+    sh.getRange(1, 1, 1, 4).setValues([['월', '총자금', '총대출', '기록일']]).setFontWeight('bold').setBackground('#EEF2FF');
+    sh.setFrozenRows(1);
+    sh.getRange(1, 6).setValue('가계부 앱이 달마다 자금현황의 총자금을 자동으로 적어요 (추이 그래프용). 직접 고치거나 지난 달을 추가해도 돼요.').setFontColor('#8A94A3');
+  }
+  return sh;
 }
 
 /* ===== 앱설정 탭 =====

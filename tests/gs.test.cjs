@@ -318,6 +318,23 @@ test('지출 표는 그대로 위쪽(최신 달)에 들어간다', () => {
   assert.ok(r.result.row < r.data.months[1].rows[0].row, '12월 묶음보다 위');
 });
 
+test('자산기록: 탭을 만들고 이번 달 총자금을 기록, 과거 시점 칸도 옮김, 바뀔 때만 고침', () => {
+  assetSh.set(2, 8, "신혼초 자금('26.8월)");
+  assetSh.set(3, 8, 50000000);
+  let r = call({ action: 'data' });
+  const snap = ss.getSheetByName('자산기록');
+  assert.ok(snap, '탭 생성');
+  assert.deepEqual(r.data.snapshots.map((x) => x.ym), ['2026-08', r.data.snapshots.at(-1).ym]);
+  assert.equal(r.data.snapshots[0].total, 50000000);
+  const rows = snap.getLastRow();
+  r = call({ action: 'data' });
+  assert.equal(snap.getLastRow(), rows, '안 바뀌면 다시 안 씀');
+  assetSh.set(3, 9, 61000000); // 총자금 변경
+  r = call({ action: 'data' });
+  assert.equal(snap.getLastRow(), rows, '같은 달은 줄을 고침');
+  assert.equal(r.data.snapshots.at(-1).total, 61000000);
+});
+
 test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {
   const before = net.calls;
   call({ action: 'data' });

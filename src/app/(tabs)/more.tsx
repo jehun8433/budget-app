@@ -67,6 +67,7 @@ export default function More() {
           <ListRow left={<Txt style={{ fontSize: 22 }}>💳</Txt>} title="지갑" sub="상품권·지역화폐 잔액과 사용 기록" chevron onPress={() => router.push('/wallet')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>🧮</Txt>} title="월말 정산" sub="급여 − 공동지출 − 용돈·저축 = 토스 이체" chevron onPress={() => router.push('/settle')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>💐</Txt>} title="경조사" sub="주고받은 축의금·선물, 부모님 용돈" chevron onPress={() => router.push('/events')} />
+          <ListRow left={<Txt style={{ fontSize: 22 }}>📈</Txt>} title="자금 흐름" sub="월별 수입·지출, 총자금 추이, 자산 구성" chevron onPress={() => router.push('/report')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>📊</Txt>} title="통계" sub="월별 추이 · 분류별 지출" chevron onPress={() => router.push('/stats')} />
         </Group>
 

@@ -489,6 +489,8 @@ var LEDGER_TABLES = {
   transfer: { sheet: 'asset', headers: ['월', '이체자', '이체금액', '이체일자', '비고'], keys: ['month', 'who', 'amount', 'date', 'note'] },
   event: { sheet: 'event', headers: ['구분', '관계', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'relation', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
   parent: { sheet: 'event', headers: ['구분', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
+  // 자산기록 탭: 달마다 총자금 기록 (추이 그래프용, 앱이 자동으로 씀)
+  snapshot: { sheet: 'snap', headers: ['월', '총자금', '총대출', '기록일'], keys: ['ym', 'total', 'loan', 'date'] },
   // 지출내역 탭 A~H열: 상품권으로 산 것
   voucher: { sheet: 'ledger', headers: ['월', '대분류', '소분류', '내용', '금액', '결제일자', '사용자', '상품권명'], keys: ['month', 'major', 'minor', 'memo', 'amount', 'date', 'user', 'brand'] },
 };
@@ -520,6 +522,12 @@ function ledgerFindHeader(grid, headers) {
   return null;
 }
 
+/** '2026-08', '2026-08-01', '2026. 8' → '2026-08' */
+function ledgerYm(v) {
+  var m = ledgerStr(v).match(/(\d{4})\D+(\d{1,2})/);
+  return m ? m[1] + '-' + ('0' + m[2]).slice(-2) : '';
+}
+
 function ledgerDateStr(v) {
   var s = ledgerStr(v);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
@@ -549,7 +557,14 @@ function ledgerTable(wb, key, names) {
     last = r;
     var rec = { row: r };
     spec.keys.forEach(function (k, i) {
-      rec[k] = k === 'month' || k === 'amount' ? ledgerNum(cells[i]) : k === 'date' ? ledgerDateStr(cells[i]) : ledgerStr(cells[i]);
+      rec[k] =
+        k === 'month' || k === 'amount' || k === 'total' || k === 'loan'
+          ? ledgerNum(cells[i])
+          : k === 'date'
+            ? ledgerDateStr(cells[i])
+            : k === 'ym'
+              ? ledgerYm(cells[i])
+              : ledgerStr(cells[i]);
     });
     rows.push(rec);
   }
@@ -629,6 +644,14 @@ function ledgerAssets(wb, names) {
     }
   }
   var current = curCol ? ledgerNum(ledgerCell(g, tot.r + 1, curCol)) : null;
+  // 그 밖의 칸 중 "('26.8월)"처럼 시점이 적힌 칸 → 과거 총자금 기록
+  var history = [];
+  for (var hc = c0 + 1; hc <= c0 + 6; hc++) {
+    var hl = ledgerStr(ledgerCell(g, tot.r, hc));
+    var hm = hl.match(/'?(\d{2})\.\s*(\d{1,2})\s*월/);
+    var hv = ledgerNum(ledgerCell(g, tot.r + 1, hc));
+    if (hc !== curCol && hc !== tgtCol && hm && hv !== null) history.push({ ym: '20' + hm[1] + '-' + ('0' + hm[2]).slice(-2), label: hl, total: hv });
+  }
   var target = tgtCol ? ledgerNum(ledgerCell(g, tot.r + 1, tgtCol)) : null;
   // 사람 이름 줄
   var pr = tot.r + 2;
@@ -663,7 +686,7 @@ function ledgerAssets(wb, names) {
       loans.push({ row: lr, name: ln, desc: desc, amount: ledgerNum(ledgerCell(g, lr, c0 + 2)), rate: rate ? Number(rate[1]) : null });
     }
   }
-  return { sheet: sheet, people: people, current: current, target: target, targetLabel: tgtLabel, items: items, loans: loans, loanTotal: loanTotal };
+  return { sheet: sheet, people: people, current: current, target: target, targetLabel: tgtLabel, items: items, loans: loans, loanTotal: loanTotal, history: history };
 }
 
 function ledgerAssetSet(wb, names, row, col, value, expectName) {
@@ -696,6 +719,51 @@ function ledgerAssetAdjust(wb, names, row, col, delta, expectName) {
   var next = base ? '=' + base + part : '=' + (d < 0 ? '-' : '') + Math.abs(d);
   wb.writeFormula(as.sheet, row, col, next);
   return { row: row, action: 'update', newMonth: false };
+}
+
+/**
+ * 자산기록: 이번 달 총자금이 기록과 다르면 이번 달 줄을 쓰거나 고침 + 자금현황의 과거 시점 칸도 처음 한 번 옮겨 둠
+ * 반환: 기록 목록 (오래된 순)
+ */
+function ledgerSnapshotSync(wb, names, assets, todayStr) {
+  if (!names.snap) return [];
+  var t = ledgerTable(wb, 'snapshot', names);
+  if (!t) return [];
+  var ym = todayStr.slice(0, 7);
+  var has = function (y) {
+    return t.rows.filter(function (r) {
+      return r.ym === y;
+    })[0];
+  };
+  var changed = false;
+  (assets && assets.history ? assets.history : []).forEach(function (h) {
+    if (!has(h.ym)) {
+      ledgerTableAdd(wb, names, 'snapshot', { ym: h.ym, total: h.total, loan: '', date: '' });
+      changed = true;
+      t = ledgerTable(wb, 'snapshot', names);
+    }
+  });
+  if (assets && assets.current !== null) {
+    var cur = has(ym);
+    if (!cur) {
+      ledgerTableAdd(wb, names, 'snapshot', { ym: ym, total: assets.current, loan: assets.loanTotal === null ? '' : assets.loanTotal, date: todayStr });
+      changed = true;
+    } else if (cur.total !== assets.current || (assets.loanTotal !== null && cur.loan !== assets.loanTotal)) {
+      ledgerTableUpdate(wb, names, 'snapshot', cur.row, { ym: ym }, { total: assets.current, loan: assets.loanTotal === null ? '' : assets.loanTotal, date: todayStr });
+      changed = true;
+    }
+  }
+  if (changed) t = ledgerTable(wb, 'snapshot', names);
+  return t.rows
+    .filter(function (r) {
+      return r.ym && r.total !== null;
+    })
+    .sort(function (a, b) {
+      return a.ym < b.ym ? -1 : 1;
+    })
+    .map(function (r) {
+      return { ym: r.ym, total: r.total, loan: r.loan };
+    });
 }
 
 /** 경조사 탭의 [양가 부모님 용돈 기준] 표 */
@@ -909,6 +977,7 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerTableDelete: ledgerTableDelete,
     ledgerAssetSet: ledgerAssetSet,
     ledgerAssetAdjust: ledgerAssetAdjust,
+    ledgerSnapshotSync: ledgerSnapshotSync,
     ledgerPlanDeductions: ledgerPlanDeductions,
   };
 }

@@ -166,6 +166,12 @@ export function demoBackend(): Backend {
     return {
       ...d,
       ...x,
+      // 체험용 총자금 기록: 지금 총자금에서 거꾸로 지어낸 값
+      snapshots: [10.5e6, 8.2e6, 6.6e6, 4.1e6, 2.3e6, 0].map((back, i) => ({
+        ym: ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'][i],
+        total: (x.assets?.current ?? 100e6) - back,
+        loan: 350000000,
+      })),
       plans: sorted.map((t) => ({ sheet: t.name, year: core.ledgerTabYear(t), deductions: core.ledgerPlanDeductions(sheets[t.name]?.values ?? null) })),
       autoUpdate: true,
       sheetName: sorted[0].name,

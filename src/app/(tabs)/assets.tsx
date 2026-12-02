@@ -65,9 +65,14 @@ export default function Assets() {
   return (
     <SafeAreaView style={styles.page} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={L.loading} onRefresh={L.refresh} />}>
-        <Txt v="title" style={{ paddingHorizontal: 4, paddingTop: 6 }}>
-          자산
-        </Txt>
+        <View style={[styles.between, { paddingHorizontal: 4, paddingTop: 6, marginTop: 0 }]}>
+          <Txt v="title">자산</Txt>
+          <Pressy onPress={() => router.push('/report')} style={styles.reportBtn} scale={0.96}>
+            <Txt v="label" weight="700" color={colors.primary}>
+              📈 자금 흐름
+            </Txt>
+          </Pressy>
+        </View>
 
         <View style={styles.card}>
           <Txt v="label" color={colors.text2}>
@@ -197,5 +202,6 @@ const styles = StyleSheet.create({
   people: { flexDirection: 'row', gap: 10, marginTop: 18 },
   personBox: { flex: 1, backgroundColor: colors.bgGray, borderRadius: radius.md, padding: 12, gap: 2 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 8, borderRadius: 12 },
+  reportBtn: { backgroundColor: colors.primarySoft, borderRadius: 16, paddingHorizontal: 12, height: 32, justifyContent: 'center' },
   locked: { backgroundColor: colors.bgGray, borderRadius: radius.md, padding: 14, gap: 4 },
 });
