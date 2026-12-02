@@ -22,6 +22,8 @@ export interface LedgerData {
   payers: string[];
   methods: string[];
   managed?: boolean; // 시트의 '앱설정' 탭에서 목록을 관리 중 (시트 코드 v3 이상)
+  autoUpdate?: boolean; // 시트 코드가 자동 업데이트(불러오기)판인지
+  logicVersion?: number;
 }
 
 export type ListKind = 'category' | 'payer' | 'method';

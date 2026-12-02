@@ -32,7 +32,7 @@ const test = (name, fn) => { fn(); pass++; console.log('✓', name); };
 
 const sh = makeSheet();
 const left0 = leftTable(sh);
-const { ss, post } = loadScript([sh], { PIN: '1234' });
+const { ss, post, props, net, clearCache } = loadScript([sh], { PIN: '1234' });
 const call = (b) => { const r = post({ pin: '1234', ...b }); if (!r.ok) throw new Error(r.error); return r; };
 
 test('PIN 없으면 거절', () => assert.equal(post({ action: 'data' }).code, 'PIN_REQUIRED'));
@@ -118,6 +118,28 @@ test('앱설정 탭을 손으로 고치면 그대로 읽는다', () => {
   st.set(st.getLastRow(), 2, '예방접종');
   const r = call({ action: 'data' });
   assert.ok(r.data.categories.find((c) => c.major === '의료비')?.minors.includes('예방접종'));
+});
+
+test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {
+  const before = net.calls;
+  call({ action: 'data' });
+  call({ action: 'data' });
+  assert.equal(net.calls, before, '캐시가 있으면 다시 받지 않음');
+  assert.ok(Number(props.LOGIC_PARTS) >= 2, '백업 저장 (8천 자씩)');
+});
+
+test('인터넷이 안 되면 마지막으로 받아 둔 코드로 동작', () => {
+  clearCache();
+  net.up = false;
+  const r = call({ action: 'data' });
+  assert.ok(r.data.months.length > 0);
+  net.up = true;
+});
+
+test('받아 둔 코드도 없고 인터넷도 안 되면 알기 쉬운 오류', () => {
+  const fresh = loadScript([makeSheet()], { PIN: '1234' }, { up: false });
+  const r = fresh.post({ pin: '1234', action: 'data' });
+  assert.equal(r.code, 'LOGIC_UNAVAILABLE');
 });
 
 console.log(`\n${pass}개 통과`);

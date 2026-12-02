@@ -16,6 +16,7 @@ rm -rf dist/_expo dist/metadata.json
 if [ -z "$BASE" ]; then sed -i 's#"/assets/#(globalThis.__AB||"")+"assets/#g' dist/app.js; fi
 mkdir -p dist/fonts
 cp web/fonts/*.woff2 dist/fonts/
+cp sheet/sheet-logic.js dist/
 cp web/manifest.webmanifest web/sw.js web/icon-192.png web/icon-512.png web/apple-touch-icon.png dist/
 sed "s#%P%#${P}#g" web/head.html > dist/head.tmp
 sed -i "s#src=\"${BASE}/_expo/static/js/web/entry-[a-f0-9]*\.js\"#src=\"${P}app.js\"#; s#href=\"${BASE}/favicon.ico\"#href=\"${P}favicon.ico\"#; s#<html lang=\"en\">#<html lang=\"ko\">#" dist/index.html

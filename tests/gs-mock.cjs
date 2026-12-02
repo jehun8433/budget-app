@@ -70,7 +70,9 @@ class Range {
   setFontColor() { return this; }
 }
 
-function loadScript(sheets, props = {}) {
+function loadScript(sheets, props = {}, net = { up: true }) {
+  const logic = fs.readFileSync(path.join(__dirname, '../sheet/sheet-logic.js'), 'utf8');
+  const cache = {};
   const ss = {
     sheets,
     getSheets: () => ss.sheets,
@@ -80,7 +82,18 @@ function loadScript(sheets, props = {}) {
   };
   const ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {}, Dimension: { ROWS: 'ROWS' }, CopyPasteType: { PASTE_FORMAT: 'FORMAT' } },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, setProperties: (o) => Object.assign(props, o) }),
+    },
+    CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
+    UrlFetchApp: {
+      fetch: (url) => {
+        net.calls = (net.calls || 0) + 1;
+        if (!net.up) throw new Error('네트워크 없음');
+        if (!url.startsWith('https://jehun8433.github.io/budget-app/sheet-logic.js')) throw new Error('unexpected url ' + url);
+        return { getResponseCode: () => 200, getContentText: () => logic };
+      },
+    },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
     Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` },
@@ -89,7 +102,8 @@ function loadScript(sheets, props = {}) {
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../sheet/Code.gs'), 'utf8'), ctx);
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
-  return { ss, ctx, post, props };
+  const clearCache = () => { for (const k of Object.keys(cache)) delete cache[k]; };
+  return { ss, ctx, post, props, net, clearCache };
 }
 
 module.exports = { Sheet, loadScript };

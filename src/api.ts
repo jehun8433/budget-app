@@ -17,7 +17,7 @@ export interface Backend {
   settings(change: SettingsChange): Promise<SaveResponse>;
 }
 
-export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | '';
+export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | '';
 
 export class LedgerError extends Error {
   code: ErrorCode;

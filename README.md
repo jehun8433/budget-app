@@ -9,6 +9,8 @@ https://jehun8433.github.io/budget-app/ 를 휴대폰에서 열고
 - 안드로이드: 크롬 → 메뉴(⋮) → **홈 화면에 추가 / 앱 설치**
 
 처음 열면 나오는 안내대로 시트에 연결 코드(`sheet/Code.gs`)를 붙여넣고 배포 주소를 입력하면 됩니다.
+이 코드는 실제 기능(`sheet-logic.js`)을 앱 주소에서 받아 실행하므로, 앱이 업데이트되면 시트 쪽도 10분 안에 자동으로 바뀝니다.
+(`@OnlyCurrentDoc`로 이 시트 파일에만 접근합니다)
 같이 쓰는 사람은 설정 → **같이 쓰는 사람 초대** 링크만 열면 바로 연결됩니다.
 
 ## 시트에 들어가는 규칙
@@ -32,8 +34,10 @@ src/ui/               디자인 요소 (글자, 버튼, 목록 줄, 키패드, �
 src/state/ledger.tsx  앱 전체 상태 (연결, 데이터, 저장)
 src/components/       연결 안내, PIN, 시트 코드 안내, 달 선택
 sheet/core.js         시트 규칙 로직 (Apps Script와 체험 모드가 공유)
-sheet/main.js         Apps Script 연결부 (PIN 확인 포함)
-sheet/Code.gs         붙여넣기용 파일 (npm run gs 로 생성)
+sheet/main.js         Apps Script 연결부 (PIN 확인, 앱설정 탭)
+sheet/loader.js       시트에 한 번만 붙여넣는 불러오기 코드 → sheet/Code.gs
+sheet/sheet-logic.js  core+main 합본. GitHub Pages에 올라가고, 시트가 10분마다 최신판을 받아 실행
+tests/                가짜 구글시트에서 실제 시트 코드를 돌리는 테스트 (npm test, 배포 전 자동 실행)
 ```
 
 ## 개발

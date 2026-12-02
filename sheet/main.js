@@ -1,16 +1,19 @@
-/* ===== 구글시트 연결부 (Apps Script 전용) ===== */
+/* ===== 구글시트 연결부 (Apps Script 전용) =====
+ * 시트의 불러오기 코드(loader.js)가 이 파일을 받아 실행해요. doGet/doPost → handleGet_/handlePost_
+ */
+var LEDGER_LOGIC_VERSION = 4;
 
 // 지출 표가 있는 탭 이름. 비워 두면 '월 | 대분류 | 소분류 ...' 제목 줄이 있는 탭을 자동으로 찾아요.
 var SHEET_NAME = '';
 
-function doGet(e) {
+function handleGet_(e) {
   // 주소 확인용. 데이터는 PIN과 함께 POST로만 내려줘요.
   return respond_(function () {
-    return { app: 'budget', version: 2 };
+    return { app: 'budget', version: LEDGER_LOGIC_VERSION };
   });
 }
 
-function doPost(e) {
+function handlePost_(e) {
   return respond_(function () {
     var body = JSON.parse(e.postData.contents);
     checkPin_(body.pin);
@@ -87,7 +90,10 @@ function respond_(fn) {
 function loadData_() {
   var ctx = context_();
   var rows = ledgerParse(ctx.adapter.read());
-  return ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
+  var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
+  d.logicVersion = LEDGER_LOGIC_VERSION;
+  d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
+  return d;
 }
 
 /* ===== 앱설정 탭 =====

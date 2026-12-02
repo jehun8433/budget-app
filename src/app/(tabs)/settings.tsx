@@ -104,7 +104,13 @@ export default function Settings() {
         {isSheet && (
           <Group title="보안">
             <ListRow title="이 휴대폰에서 PIN 지우기" sub="휴대폰을 빌려줄 때 써 주세요" chevron onPress={() => setSheet('forget')} />
-            <ListRow title="시트 코드 업데이트 · PIN 바꾸기" chevron onPress={() => setSheet('guide')} />
+            <ListRow
+              title="시트 코드"
+              sub={L.data?.autoUpdate ? '새 기능이 자동으로 반영돼요' : '자동 업데이트판으로 바꾸면 다시 안 바꿔도 돼요'}
+              rightText={L.data?.autoUpdate ? '자동 업데이트 ✓' : '바꾸기'}
+              rightColor={L.data?.autoUpdate ? colors.green : colors.primary}
+              onPress={() => setSheet('guide')}
+            />
           </Group>
         )}
 
@@ -137,7 +143,7 @@ export default function Settings() {
       <Sheet visible={sheet === 'guide'} onClose={() => setSheet(null)} title="시트 코드 업데이트">
         <ScrollView style={{ maxHeight: 520 }}>
           <Txt v="label" color={colors.text2} style={{ marginBottom: 12 }}>
-            앱에 새 기능이 생기면 시트 쪽 코드도 바꿔야 할 때가 있어요. PIN을 바꾸려면 2번의 스크립트 속성 값만 고치면 돼요.
+            {L.data?.autoUpdate ? '이미 자동 업데이트판이라 다시 바꿀 필요 없어요. PIN을 바꾸려면 2번의 스크립트 속성 값만 고치면 돼요.' : '아래대로 한 번만 바꾸면 앞으로 새 기능이 자동으로 반영돼요. PIN을 바꾸려면 2번의 스크립트 속성 값만 고치면 돼요.'}
           </Txt>
           <View style={{ backgroundColor: colors.bgGray, borderRadius: radius.lg, padding: 10 }}>
             <ScriptGuide />
