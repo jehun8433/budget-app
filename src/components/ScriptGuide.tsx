@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {Pressable, StyleSheet, View } from 'react-native';
+import Text from '../ui/Txt';
 import * as Clipboard from 'expo-clipboard';
 import code from '../generated/appsScript';
 import { colors } from '../theme';

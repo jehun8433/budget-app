@@ -21,12 +21,19 @@ https://jehun8433.github.io/budget-app/ 를 휴대폰에서 열고
 
 ## 구조
 ```
-sheet/core.js        시트 규칙 로직 (Apps Script와 앱 체험 모드가 공유)
-sheet/main.js        Apps Script 연결부 (doGet/doPost)
-sheet/Code.gs        위 둘을 합친 붙여넣기용 파일 (npm run gs 로 생성)
-App.tsx              메인 화면 (내역 / 미입력 / 통계)
-src/components/      입력 폼, 연결 안내, 설정, 통계
-src/api.ts           시트 연결 / 체험 모드
+src/app/              화면 (Expo Router)
+  (tabs)/index.tsx      홈: 이번 달 요약 · 채워야 할 항목 · 최근 내역
+  (tabs)/history.tsx    내역: 날짜별 / 채워야 할 항목
+  (tabs)/stats.tsx      통계: 월별 추이 · 분류/결제자/결제수단별
+  (tabs)/settings.tsx   설정
+  entry.tsx             지출 입력 (키패드 → 상세)
+  row/[row].tsx         빈칸 채우기 / 내역 수정
+src/ui/               디자인 요소 (글자, 버튼, 목록 줄, 키패드, 달력, 선택창 …)
+src/state/ledger.tsx  앱 전체 상태 (연결, 데이터, 저장)
+src/components/       연결 안내, PIN, 시트 코드 안내, 달 선택
+sheet/core.js         시트 규칙 로직 (Apps Script와 체험 모드가 공유)
+sheet/main.js         Apps Script 연결부 (PIN 확인 포함)
+sheet/Code.gs         붙여넣기용 파일 (npm run gs 로 생성)
 ```
 
 ## 개발

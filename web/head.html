@@ -1,9 +1,17 @@
+    <script>globalThis.__AB=location.href.replace(/[?#].*$/,'').replace(/[^/]*$/,'')</script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="가계부" />
-    <meta name="theme-color" content="#F5F6F8" />
-    <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
-    <style>html,body{background:#F5F6F8;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}</style>
-    <script>if('serviceWorker' in navigator&&location.protocol==='https:'&&!location.hostname.endsWith('claude.ai')){addEventListener('load',function(){navigator.serviceWorker.register('sw.js')})}</script>
+    <meta name="theme-color" content="#FFFFFF" />
+    <link rel="manifest" href="%P%manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="%P%apple-touch-icon.png" />
+    <style>
+      @font-face{font-family:Pretendard;font-weight:400;font-display:swap;src:url(%P%fonts/Pretendard-Regular.subset.woff2) format('woff2')}
+      @font-face{font-family:Pretendard;font-weight:500;font-display:swap;src:url(%P%fonts/Pretendard-Medium.subset.woff2) format('woff2')}
+      @font-face{font-family:Pretendard;font-weight:600;font-display:swap;src:url(%P%fonts/Pretendard-SemiBold.subset.woff2) format('woff2')}
+      @font-face{font-family:Pretendard;font-weight:700;font-display:swap;src:url(%P%fonts/Pretendard-Bold.subset.woff2) format('woff2')}
+      @font-face{font-family:Pretendard;font-weight:800;font-display:swap;src:url(%P%fonts/Pretendard-ExtraBold.subset.woff2) format('woff2')}
+      html,body{background:#FFFFFF;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;font-family:Pretendard,-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+    </style>
+    <script>if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname.endsWith('github.io')){addEventListener('load',function(){navigator.serviceWorker.register('%P%sw.js')})}</script>

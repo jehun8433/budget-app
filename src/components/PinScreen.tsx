@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
-import { colors } from '../theme';
+import {ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, TextInput } from 'react-native';
+import Text from '../ui/Txt';
+import { colors, font } from '../theme';
 
 interface Props {
   message: string;
@@ -58,6 +59,7 @@ const styles = StyleSheet.create({
   title: { fontSize: 22, fontWeight: '800', color: colors.text, textAlign: 'center', marginTop: 12 },
   lead: { fontSize: 14, color: colors.sub, textAlign: 'center', lineHeight: 21, marginTop: 8, marginBottom: 24 },
   input: {
+    fontFamily: font,
     backgroundColor: colors.card,
     borderRadius: 14,
     borderWidth: 1.5,

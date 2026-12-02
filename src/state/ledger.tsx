@@ -1,0 +1,247 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from '../api';
+import { loadConfig, saveConfig, takeConnectFromUrl, type Config } from '../config';
+import type { LedgerData, MonthBlock, NewEntry, RowFields, SheetRow } from '../types';
+
+interface Ledger {
+  ready: boolean;
+  config: Config;
+  backend: Backend | null;
+  data: LedgerData | null;
+  loading: boolean;
+  error: string;
+  blocker: LedgerError | null; // PIN 필요 / 시트 코드 업데이트 필요
+  monthIdx: number;
+  month: MonthBlock | null;
+  setMonthIdx: (i: number) => void;
+  refresh: () => Promise<void>;
+  add: (e: NewEntry) => Promise<void>;
+  update: (r: SheetRow, f: RowFields) => Promise<void>;
+  remove: (r: SheetRow) => Promise<void>;
+  connect: (url: string, pin: string) => Promise<void>;
+  startDemo: () => Promise<void>;
+  disconnect: () => Promise<void>;
+  submitPin: (pin: string) => Promise<void>;
+  forgetPin: () => Promise<void>;
+  setMe: (me: string) => Promise<void>;
+  toast: string;
+  showToast: (msg: string) => void;
+}
+
+const Ctx = createContext<Ledger | null>(null);
+
+export function useLedger(): Ledger {
+  const v = useContext(Ctx);
+  if (!v) throw new Error('LedgerProvider가 필요해요');
+  return v;
+}
+
+const EMPTY: Config = { mode: null, url: '', me: '', pin: '' };
+const expectOf = (r: SheetRow) => ({ major: r.major, minor: r.minor, memo: r.memo });
+
+function describe(res: SaveResponse, label: string): string {
+  const r = res.result;
+  const what =
+    r.action === 'fill'
+      ? '빈칸을 채웠어요'
+      : r.action === 'merge'
+        ? '기존 줄에 합쳤어요'
+        : r.action === 'insert'
+          ? '새 줄로 추가했어요'
+          : r.action === 'delete'
+            ? '줄을 삭제했어요'
+            : '수정했어요';
+  return `${r.newMonth ? '새 달 줄을 만들고 ' : ''}${label} ${what}`;
+}
+
+export function LedgerProvider({ children }: { children: ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [config, setConfig] = useState<Config>(EMPTY);
+  const [backend, setBackend] = useState<Backend | null>(null);
+  const [data, setData] = useState<LedgerData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [blocker, setBlocker] = useState<LedgerError | null>(null);
+  const [monthIdx, setMonthIdx] = useState(0);
+  const [toast, setToast] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(''), 2800);
+  }, []);
+
+  const updateConfig = useCallback(async (c: Config) => {
+    setConfig(c);
+    await saveConfig(c);
+  }, []);
+
+  // 시작: 저장된 설정 + 초대 링크(#connect=...)
+  useEffect(() => {
+    (async () => {
+      let c = await loadConfig();
+      const invited = takeConnectFromUrl();
+      if (invited) c = { ...c, mode: 'sheet', url: invited };
+      if (!c.mode && process.env.EXPO_PUBLIC_SEED === '1') c = { ...c, mode: 'demo', me: c.me || '제훈' };
+      await saveConfig(c);
+      setConfig(c);
+      if (c.mode === 'sheet' && c.url) setBackend(sheetBackend(c.url, c.pin));
+      if (c.mode === 'demo') setBackend(demoBackend());
+      setReady(true);
+    })();
+  }, []);
+
+  const handleError = useCallback((e: unknown) => {
+    if (e instanceof LedgerError && (isPinError(e) || e.code === 'PIN_NOT_SET' || e.code === 'OUTDATED')) {
+      setBlocker(e);
+      setData(null);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!backend) return;
+    setLoading(true);
+    setError('');
+    try {
+      setData(await backend.load());
+      setBlocker(null);
+    } catch (e: any) {
+      handleError(e);
+      setError(e?.message || '시트를 불러오지 못했어요');
+    } finally {
+      setLoading(false);
+    }
+  }, [backend, handleError]);
+
+  // 연결(백엔드)이 바뀌면 불러오기 (불러오는 동안은 data가 비어 있어 로딩 화면이 보임)
+  useEffect(() => {
+    if (!backend) return;
+    let cancelled = false;
+    backend
+      .load()
+      .then((d) => {
+        if (cancelled) return;
+        setData(d);
+        setBlocker(null);
+        setError('');
+      })
+      .catch((e: any) => {
+        if (cancelled) return;
+        handleError(e);
+        setError(e?.message || '시트를 불러오지 못했어요');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [backend, handleError]);
+
+  // 앱으로 돌아올 때 새로고침 (상대방이 입력한 내역 반영)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') refresh();
+    });
+    return () => sub.remove();
+  }, [refresh]);
+
+  const run = useCallback(
+    async (fn: () => Promise<SaveResponse>, label: string) => {
+      try {
+        const res = await fn();
+        setData(res.data);
+        showToast(describe(res, label));
+        return res;
+      } catch (e) {
+        if (isPinError(e)) handleError(e);
+        throw e;
+      }
+    },
+    [showToast, handleError],
+  );
+
+  const add = useCallback(
+    async (e: NewEntry) => {
+      const res = await run(() => backend!.add(e), e.minor);
+      const [y, m] = e.date.split('-').map(Number);
+      setMonthIdx(Math.max(0, res.data.months.findIndex((b) => b.year === y && b.month === m)));
+    },
+    [backend, run],
+  );
+  const update = useCallback(
+    async (r: SheetRow, f: RowFields) => {
+      await run(async () => {
+        const res = await backend!.update(r.row, expectOf(r), f);
+        if (r.amount === null && f.amount) res.result = { ...res.result, action: 'fill' };
+        return res;
+      }, r.minor);
+    },
+    [backend, run],
+  );
+  const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r)), r.minor)), [backend, run]);
+
+  const connect = useCallback(
+    async (url: string, pin: string) => {
+      const b = sheetBackend(url, pin);
+      await b.load();
+      await updateConfig({ ...config, mode: 'sheet', url, pin });
+      setBlocker(null);
+      setData(null);
+      setMonthIdx(0);
+      setBackend(b);
+    },
+    [config, updateConfig],
+  );
+  const startDemo = useCallback(async () => {
+    await updateConfig({ ...config, mode: 'demo' });
+    setBlocker(null);
+    setData(null);
+    setMonthIdx(0);
+    setBackend(demoBackend());
+  }, [config, updateConfig]);
+  const disconnect = useCallback(async () => {
+    await updateConfig({ ...EMPTY, me: config.me });
+    setBlocker(null);
+    setBackend(null);
+    setData(null);
+  }, [config, updateConfig]);
+  const submitPin = useCallback(
+    async (pin: string) => {
+      const b = sheetBackend(config.url, pin);
+      try {
+        const d = await b.load();
+        await updateConfig({ ...config, pin });
+        setBackend(b);
+        setData(d);
+        setBlocker(null);
+      } catch (e: any) {
+        setBlocker(e instanceof LedgerError ? e : new LedgerError('', e?.message || '확인하지 못했어요'));
+      }
+    },
+    [config, updateConfig],
+  );
+  const forgetPin = useCallback(async () => {
+    await updateConfig({ ...config, pin: '' });
+    setBackend(sheetBackend(config.url, ''));
+  }, [config, updateConfig]);
+  const setMe = useCallback(async (me: string) => updateConfig({ ...config, me }), [config, updateConfig]);
+
+  const month = data?.months[monthIdx] ?? null;
+
+  const value = useMemo<Ledger>(
+    () => ({
+      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove,
+      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
+    }),
+    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+  );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** 같은 달 묶음의 행 찾기 (행 번호로) */
+export function findRow(data: LedgerData | null, row: number): SheetRow | null {
+  if (!data) return null;
+  for (const m of data.months) for (const r of m.rows) if (r.row === row) return r;
+  return null;
+}

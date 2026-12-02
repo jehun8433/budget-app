@@ -1,0 +1,154 @@
+import { useState, type ReactNode } from 'react';
+import { ScrollView, Share, StyleSheet, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
+import ListRow from '../../ui/ListRow';
+import Sheet from '../../ui/Sheet';
+import Chips from '../../ui/Chips';
+import Button from '../../ui/Button';
+import Txt from '../../ui/Txt';
+import ScriptGuide from '../../components/ScriptGuide';
+import { useLedger } from '../../state/ledger';
+import { inviteLink } from '../../config';
+import { colors, radius } from '../../theme';
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <View style={{ gap: 4 }}>
+      <Txt v="label" weight="600" color={colors.text3} style={{ paddingHorizontal: 20, marginBottom: 2 }}>
+        {title}
+      </Txt>
+      <View style={styles.group}>{children}</View>
+    </View>
+  );
+}
+
+type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | null;
+
+export default function Settings() {
+  const L = useLedger();
+  const [sheet, setSheet] = useState<SheetKind>(null);
+  const isSheet = L.config.mode === 'sheet';
+  const link = isSheet ? inviteLink(L.config.url) : '';
+
+  const share = async () => {
+    try {
+      await Share.share({ message: `우리 가계부 앱이에요. 링크를 열고 '홈 화면에 추가'해 주세요!\n${link}` });
+    } catch {
+      await Clipboard.setStringAsync(link);
+      L.showToast('초대 링크를 복사했어요');
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.page} edges={['top']}>
+      <ScrollView contentContainerStyle={styles.scroll}>
+        <Txt v="title" style={{ paddingHorizontal: 20, marginBottom: 8 }}>
+          설정
+        </Txt>
+
+        <Group title="나">
+          <ListRow title="이 휴대폰 사용자" sub="입력할 때 결제자로 먼저 골라져요" rightText={L.config.me || '선택 안 함'} rightColor={colors.text3} chevron onPress={() => setSheet('me')} />
+        </Group>
+
+        {isSheet && (
+          <Group title="함께 쓰기">
+            <ListRow title="초대 링크 보내기" sub="PIN은 따로 말로 알려 주세요" chevron onPress={share} />
+            <ListRow
+              title="초대 링크 복사"
+              chevron
+              onPress={async () => {
+                await Clipboard.setStringAsync(link);
+                L.showToast('초대 링크를 복사했어요');
+              }}
+            />
+          </Group>
+        )}
+
+        {isSheet && (
+          <Group title="보안">
+            <ListRow title="이 휴대폰에서 PIN 지우기" sub="휴대폰을 빌려줄 때 써 주세요" chevron onPress={() => setSheet('forget')} />
+            <ListRow title="시트 코드 업데이트 · PIN 바꾸기" chevron onPress={() => setSheet('guide')} />
+          </Group>
+        )}
+
+        <Group title="연결">
+          <ListRow title="연결 상태" rightText={isSheet ? '구글시트 연결됨' : '체험 모드'} rightColor={isSheet ? colors.green : colors.orange} />
+          <ListRow title={isSheet ? '다른 시트 연결하기' : '내 구글시트 연결하기'} chevron onPress={() => router.push('/setup')} />
+          <ListRow title="새로고침" sub="상대방이 입력한 내역 불러오기" chevron onPress={L.refresh} />
+          <ListRow title="연결 해제" titleColor={colors.red} onPress={() => setSheet('disconnect')} />
+        </Group>
+
+        <Txt v="caption" color={colors.text4} align="center" style={{ marginTop: 8 }}>
+          가계부 · 구글시트 연동
+        </Txt>
+      </ScrollView>
+
+      <Sheet visible={sheet === 'me'} onClose={() => setSheet(null)} title="이 휴대폰은 누가 쓰나요?">
+        <Chips
+          items={L.data?.payers ?? []}
+          value={L.config.me}
+          onChange={async (me) => {
+            await L.setMe(me);
+            setSheet(null);
+          }}
+        />
+        <View style={{ height: 12 }} />
+      </Sheet>
+
+      <Sheet visible={sheet === 'guide'} onClose={() => setSheet(null)} title="시트 코드 업데이트">
+        <ScrollView style={{ maxHeight: 520 }}>
+          <Txt v="label" color={colors.text2} style={{ marginBottom: 12 }}>
+            앱에 새 기능이 생기면 시트 쪽 코드도 바꿔야 할 때가 있어요. PIN을 바꾸려면 2번의 스크립트 속성 값만 고치면 돼요.
+          </Txt>
+          <View style={{ backgroundColor: colors.bgGray, borderRadius: radius.lg, padding: 10 }}>
+            <ScriptGuide />
+          </View>
+        </ScrollView>
+      </Sheet>
+
+      <Sheet visible={sheet === 'forget'} onClose={() => setSheet(null)} title="PIN을 지울까요?">
+        <Txt v="body" color={colors.text2} style={{ marginBottom: 20 }}>
+          다음에 앱을 열면 PIN을 다시 물어봐요.
+        </Txt>
+        <View style={styles.btnRow}>
+          <Button title="취소" kind="secondary" onPress={() => setSheet(null)} style={{ flex: 1 }} />
+          <Button
+            title="지우기"
+            onPress={async () => {
+              setSheet(null);
+              await L.forgetPin();
+            }}
+            style={{ flex: 1 }}
+          />
+        </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'disconnect'} onClose={() => setSheet(null)} title="연결을 해제할까요?">
+        <Txt v="body" color={colors.text2} style={{ marginBottom: 20 }}>
+          구글시트의 내용은 그대로 남아 있어요. 다시 연결하려면 시트 주소와 PIN이 필요해요.
+        </Txt>
+        <View style={styles.btnRow}>
+          <Button title="취소" kind="secondary" onPress={() => setSheet(null)} style={{ flex: 1 }} />
+          <Button
+            title="해제"
+            kind="danger"
+            onPress={async () => {
+              setSheet(null);
+              await L.disconnect();
+            }}
+            style={{ flex: 1 }}
+          />
+        </View>
+      </Sheet>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.bgGray },
+  scroll: { paddingTop: 16, paddingBottom: 40, gap: 20, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  group: { backgroundColor: colors.bg, marginHorizontal: 16, borderRadius: radius.lg, paddingVertical: 6, overflow: 'hidden' },
+  btnRow: { flexDirection: 'row', gap: 8 },
+});

@@ -1,5 +1,5 @@
 // 오프라인 지원: 온라인이면 항상 최신 버전, 오프라인이면 저장된 버전 사용
-const CACHE = 'budget-v1';
+const CACHE = 'budget-v2';
 self.addEventListener('install', (e) => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', (e) => {

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import Text from '../ui/Txt';
 import { CopyCodeButton, PIN_STEP } from './ScriptGuide';
-import { colors } from '../theme';
+import { colors, font } from '../theme';
 
 interface Props {
   initialUrl?: string;
@@ -123,6 +124,7 @@ const styles = StyleSheet.create({
   stepTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
   stepBody: { fontSize: 14, color: colors.sub, lineHeight: 21 },
   input: {
+    fontFamily: font,
     marginTop: 8,
     backgroundColor: colors.card,
     borderRadius: 12,
