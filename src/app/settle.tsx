@@ -61,7 +61,7 @@ function PersonCard({ s, onRecord, onEdit }: { s: Settlement; onRecord: () => vo
         ))}
 
         <Txt v="caption" weight="700" color={colors.text3} style={styles.groupLabel}>
-          {s.month}월에 결제한 공동지출
+          {s.month}월에 본인 카드로 결제한 지출
         </Txt>
         <Pressy onPress={() => setOpen((v) => !v)} scale={0.99}>
           <Line label={`${s.spends.length}건 ${open ? '접기' : '펼치기'}`} value={s.spendSum} sign="−" />
@@ -166,7 +166,7 @@ export default function Settle() {
           <PersonCard key={s.person} s={s} onRecord={() => setRecord(s)} onEdit={() => setEditFor(s.person)} />
         ))}
         <Txt v="caption" color={colors.text4} align="center">
-          기준: {m ? `${m.month}월 16일 ~ ${(m.month % 12) + 1}월 15일` : ''}에 받은 &apos;급여&apos; 수입 · 결제자가 본인인 지출
+          기준: {m ? `${m.month}월 16일 ~ ${(m.month % 12) + 1}월 15일` : ''}에 받은 &apos;급여&apos; 수입 · 결제자가 본인 이름인 지출 (공용 &apos;-&apos;는 빼고)
         </Txt>
       </ScrollView>
 

@@ -95,6 +95,7 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
   const [payer, setPayerState] = useState(init.payer);
   const [method, setMethod] = useState(init.method);
   const [methodTouched, setMethodTouched] = useState(false);
+  const [payerTouched, setPayerTouched] = useState(false);
   const [calOpen, setCalOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -294,7 +295,19 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
               <Txt v="body" color={colors.text2} style={{ marginBottom: 10 }}>
                 결제자
               </Txt>
-              <Chips items={row?.payer === '-' ? ['-', ...data.payers] : data.payers} value={payer} onChange={setPayer} />
+              <Chips
+                items={[...data.payers, '공용']}
+                value={payer === '-' ? '공용' : payer}
+                onChange={(v) => {
+                  setPayerTouched(true);
+                  setPayer(v === '공용' ? '-' : v);
+                }}
+              />
+              {payer === '-' && (
+                <Txt v="caption" color={colors.text3} style={{ marginTop: 8 }}>
+                  상품권·경기화폐처럼 같이 쓰는 돈이에요. 시트에 &apos;-&apos;로 적히고 월말 정산에는 들어가지 않아요.
+                </Txt>
+              )}
             </View>
             <View style={styles.fieldCol}>
               <Txt v="body" color={colors.text2} style={{ marginBottom: 10 }}>
@@ -306,6 +319,12 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
                 onChange={(m) => {
                   setMethod(m);
                   setMethodTouched(true);
+                  // 이 결제수단을 지난번에 '공용(-)'으로 썼으면 결제자도 공용으로 (직접 고른 경우는 그대로)
+                  if (mode !== 'edit' && !payerTouched) {
+                    const last = data.months.flatMap((b) => b.rows).find((r) => r.method === m && r.amount !== null);
+                    if (last?.payer === '-') setPayerState('-');
+                    else if (payer === '-') setPayerState(me || data.payers[0] || '');
+                  }
                 }}
               />
             </View>
