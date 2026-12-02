@@ -381,6 +381,12 @@ test('새 연도 지출 만들기 → 1월 고정 항목, 지출은 연도에 �
   assert.equal(nt.get(20, 1), '월', '상품권 표 제목은 유지');
   assert.deepEqual(r.data.months.slice(0, 2).map((m) => `${m.year}-${m.month}`), ['2027-1', '2026-12']);
   assert.equal(p({ action: 'ledger.newYear', year: 2027 }).ok, false, '두 번은 안 됨');
+  // 연도별 [예상지출]: 새 탭은 복사본이라 같고, 고치면 그 해만 바뀜
+  nt.set(17, 25, 350000); // 2027 탭: 서연 용돈 30만 → 35만
+  r = p({ action: 'data' });
+  const plan = (y) => r.data.plans.find((x) => x.year === y).deductions.map((x) => `${x.person}:${x.item}:${x.amount}`);
+  assert.ok(plan(2027).includes('서연:용돈:350000'));
+  assert.ok(plan(2026).includes('서연:용돈:300000'));
   // 1월 지출 → 2027 탭, 지난해 12월 지출 → 2026 탭
   r = p({ action: 'add', entry: { date: '2027-01-03', major: '공과금', minor: '관리비', memo: '', amount: 150000, payer: '민준', method: '국민(LG)' } });
   assert.equal(r.result.sheet, '2027 지출내역');

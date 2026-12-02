@@ -24,6 +24,7 @@ export interface Settlement {
   spendSum: number;
   deductions: Deduction[];
   deductionSum: number;
+  deductionSource: { kind: 'plan'; sheet: string } | { kind: 'settings' }; // 그 해 탭의 [예상지출] / 앱설정 탭
   amount: number; // + 이면 토스로 보낼 돈, − 이면 토스에서 받을 돈
   transfers: TransferRow[]; // 다음 달에 이 사람이 한 이체 기록 (지역화폐 충전 등 포함)
   settled: TransferRow[]; // 그중 이 달 정산으로 보이는 이체 (비고에 'N월' + 정산/급여/공용지출)
@@ -38,7 +39,10 @@ export function settle(data: LedgerData, year: number, month: number, person: st
   const incomes = (data.income?.rows ?? []).filter((r) => r.person === person && r.major === '급여' && r.date >= from && r.date <= to && r.amount !== null);
   const block = data.months.find((b) => b.year === year && b.month === month);
   const spends = (block?.rows ?? []).filter((r) => r.payer === person && r.amount !== null);
-  const deductions = (data.deductions ?? []).filter((d) => d.person === person);
+  // 그 해 지출 탭의 [예상지출] 표가 있으면 그걸, 없으면 앱설정 탭의 차감 항목
+  const plan = (data.plans ?? []).find((p) => p.year === year && p.deductions.length);
+  const deductions = (plan ? plan.deductions : (data.deductions ?? [])).filter((d) => d.person === person);
+  const deductionSource: Settlement['deductionSource'] = plan ? { kind: 'plan', sheet: plan.sheet } : { kind: 'settings' };
   const next = new Date(year, month, 1);
   const nextMonth = next.getMonth() + 1;
   const transfers = (data.transfers ?? []).filter(
@@ -59,6 +63,7 @@ export function settle(data: LedgerData, year: number, month: number, person: st
     spendSum,
     deductions,
     deductionSum,
+    deductionSource,
     amount: incomeSum - spendSum - deductionSum,
     transfers,
     settled: transfers.filter((t) => isSettleTransfer(t, month)),

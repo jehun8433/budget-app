@@ -71,7 +71,7 @@ function PersonCard({ s, onRecord, onEdit }: { s: Settlement; onRecord: () => vo
 
         <View style={[styles.between, { marginTop: 14 }]}>
           <Txt v="caption" weight="700" color={colors.text3}>
-            고정 차감 (용돈·저축)
+            고정 차감 (용돈·저축){s.deductionSource.kind === 'plan' ? ` · ${s.deductionSource.sheet} [예상지출]` : ''}
           </Txt>
           <Pressy onPress={onEdit} hitSlop={8}>
             <Txt v="caption" weight="700" color={colors.primary}>
@@ -135,6 +135,7 @@ export default function Settle() {
   const [pick, setPick] = useState(false);
   const [record, setRecord] = useState<Settlement | null>(null);
   const [editFor, setEditFor] = useState<string | null>(null);
+  const [planFor, setPlanFor] = useState<Settlement | null>(null);
   const [addFor, setAddFor] = useState<string | null>(null);
   const [removeItem, setRemoveItem] = useState<{ person: string; item: string } | null>(null);
 
@@ -163,7 +164,7 @@ export default function Settle() {
           </View>
         )}
         {results.map((s) => (
-          <PersonCard key={s.person} s={s} onRecord={() => setRecord(s)} onEdit={() => setEditFor(s.person)} />
+          <PersonCard key={s.person} s={s} onRecord={() => setRecord(s)} onEdit={() => (s.deductionSource.kind === 'plan' ? setPlanFor(s) : setEditFor(s.person))} />
         ))}
         <Txt v="caption" color={colors.text4} align="center">
           기준: {m ? `${m.month}월 16일 ~ ${(m.month % 12) + 1}월 15일` : ''}에 받은 &apos;급여&apos; 수입 · 결제자가 본인 이름인 지출 (공용 &apos;-&apos;는 빼고)
@@ -216,6 +217,24 @@ export default function Settle() {
           );
         }}
       />
+
+      <Sheet visible={!!planFor} onClose={() => setPlanFor(null)} title={`${planFor?.person ?? ''} 용돈·저축 (${planFor?.year ?? ''}년)`}>
+        <Txt v="label" color={colors.text3} style={{ marginBottom: 10 }}>
+          {planFor?.deductionSource.kind === 'plan' ? `'${planFor.deductionSource.sheet}' 탭의 [예상지출] 표에서 읽어 와요.` : ''} 바꾸려면 시트의 그
+          표를 고쳐 주세요. 해마다 그 해 탭의 표를 따라가요.
+        </Txt>
+        {(planFor?.deductions ?? []).map((d) => (
+          <View key={d.item} style={styles.dedRow}>
+            <Txt v="body" style={{ flex: 1 }}>
+              {d.item}
+            </Txt>
+            <Txt v="body" weight="700" num>
+              {formatWon(d.amount)}
+            </Txt>
+          </View>
+        ))}
+        <Button title="알겠어요" kind="secondary" size="md" onPress={() => setPlanFor(null)} style={{ marginTop: 12 }} />
+      </Sheet>
 
       <Sheet visible={!!editFor} onClose={() => setEditFor(null)} title={`${editFor ?? ''} 고정 차감 항목`}>
         <Txt v="label" color={colors.text3} style={{ marginBottom: 10 }}>

@@ -34,6 +34,7 @@ export interface LedgerData {
   events?: EventsInfo | null; // 경조사 탭
   vouchers?: VoucherRow[] | null; // 지출내역 탭 A~H열: 상품권으로 산 것
   ledgerTabs?: { name: string; year: number; named: boolean }[]; // 연도별 지출 탭 (최신 먼저)
+  plans?: { sheet: string; year: number | null; deductions: Deduction[] }[]; // 연도별 탭의 [예상지출] 용돈·저축
 }
 
 export interface VoucherRow {

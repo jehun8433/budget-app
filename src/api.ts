@@ -166,6 +166,7 @@ export function demoBackend(): Backend {
     return {
       ...d,
       ...x,
+      plans: sorted.map((t) => ({ sheet: t.name, year: core.ledgerTabYear(t), deductions: core.ledgerPlanDeductions(sheets[t.name]?.values ?? null) })),
       autoUpdate: true,
       sheetName: sorted[0].name,
       ledgerTabs: sorted.map((t) => ({ name: t.name, year: core.ledgerTabYear(t) ?? 0, named: !!t.year })),
@@ -211,9 +212,11 @@ export function demoBackend(): Backend {
         const name = `${year} 지출내역`;
         const tab = { name, year, adapter: memoryAdapter([], year) };
         tabs.push(tab);
-        // 상품권 표 제목만 복사
-        const src = sheets['2026 지출내역'];
-        sheets[name] = { values: [src.values[0].map(() => ''), src.values[1].slice()], formulas: [[], []] };
+        // 최신 탭 통째로 복사 → 상품권 사용 내역(A~H, 3행부터)만 비움
+        const src = sheets[core.ledgerSortTabs(tabs.filter((t) => t !== tab))[0].name];
+        const values = src.values.map((r) => r.slice());
+        for (let r = 2; r < values.length && values[r].slice(0, 8).some((x) => x !== ''); r++) for (let c = 0; c < 8; c++) values[r][c] = '';
+        sheets[name] = { values, formulas: src.formulas.map((r) => r.slice()) };
         return core.ledgerSeedYear(tab, tabs);
       }),
   };

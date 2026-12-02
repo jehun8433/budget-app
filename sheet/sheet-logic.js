@@ -1054,6 +1054,11 @@ function loadData_() {
   d.ledgerTabs = ctx.tabs.map(function (t) {
     return { name: t.name, year: ledgerTabYear(t), named: !!t.year };
   });
+  // 연도별 탭의 [예상지출] 표 → 그 해 월말 정산의 용돈·저축 차감
+  var wbp = workbook_();
+  d.plans = ctx.tabs.map(function (t) {
+    return { sheet: t.name, year: ledgerTabYear(t), deductions: ledgerPlanDeductions(wbp.grid(t.name)) };
+  });
   var extras = ledgerExtras(workbook_(), tabNames_(ctx));
   d.income = extras.income;
   d.transfers = extras.transfers;
