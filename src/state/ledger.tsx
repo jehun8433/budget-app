@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from '../api';
 import { loadConfig, saveConfig, takeConnectFromUrl, type Config } from '../config';
-import type { LedgerData, MonthBlock, NewEntry, RowFields, SheetRow } from '../types';
+import type { LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow } from '../types';
 
 interface Ledger {
   ready: boolean;
@@ -19,6 +19,7 @@ interface Ledger {
   add: (e: NewEntry) => Promise<void>;
   update: (r: SheetRow, f: RowFields) => Promise<void>;
   remove: (r: SheetRow) => Promise<void>;
+  changeSettings: (c: SettingsChange) => Promise<void>;
   connect: (url: string, pin: string) => Promise<void>;
   startDemo: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -178,6 +179,21 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     },
     [backend, run],
   );
+  const changeSettings = useCallback(
+    async (c: SettingsChange) => {
+      try {
+        const res = await backend!.settings(c);
+        setData(res.data);
+        const label = c.kind === 'category' ? (c.minor ? `${c.major} › ${c.minor}` : c.major) : c.name;
+        showToast(`'${label}'을(를) ${c.op === 'add' ? '추가했어요' : '목록에서 뺐어요'}`);
+      } catch (e: any) {
+        if (isPinError(e)) handleError(e);
+        if (e instanceof LedgerError && e.code === 'OUTDATED') throw new LedgerError('OUTDATED', '시트 코드를 새 버전으로 업데이트하면 쓸 수 있어요.');
+        throw e;
+      }
+    },
+    [backend, showToast, handleError],
+  );
   const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r)), r.minor)), [backend, run]);
 
   const connect = useCallback(
@@ -230,10 +246,10 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ledger>(
     () => ({
-      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove,
+      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings,
       connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
     }),
-    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, changeSettings, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

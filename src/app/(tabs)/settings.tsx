@@ -77,6 +77,12 @@ export default function Settings() {
           </Group>
         )}
 
+        <Group title="분류 · 결제">
+          <ListRow title="분류 관리" sub={`대분류 ${L.data?.categories.length ?? 0}개`} chevron onPress={() => router.push('/manage/categories')} />
+          <ListRow title="결제수단 관리" sub={(L.data?.methods ?? []).slice(0, 4).join(', ')} chevron onPress={() => router.push('/manage/methods')} />
+          <ListRow title="결제자 관리" sub={(L.data?.payers ?? []).join(', ')} chevron onPress={() => router.push('/manage/payers')} />
+        </Group>
+
         <Group title="나">
           <ListRow title="이 휴대폰 사용자" sub="입력할 때 결제자로 먼저 골라져요" rightText={L.config.me || '선택 안 함'} rightColor={colors.text3} chevron onPress={() => setSheet('me')} />
         </Group>

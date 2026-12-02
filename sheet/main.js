@@ -23,6 +23,11 @@ function doPost(e) {
       if (body.action === 'add') result = ledgerAdd(ctx.adapter, body.entry);
       else if (body.action === 'update') result = ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
       else if (body.action === 'delete') result = ledgerDelete(ctx.adapter, body.row, body.expect);
+      else if (body.action === 'settings') {
+        var sh = settingsSheet_(ctx);
+        writeSettings_(sh, ledgerSettingsApply(readSettings_(sh), body.change));
+        result = { row: 0, action: 'settings', newMonth: false };
+      }
       else throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
       SpreadsheetApp.flush();
       return { result: result, data: loadData_() };
@@ -81,7 +86,80 @@ function respond_(fn) {
 
 function loadData_() {
   var ctx = context_();
-  return ledgerData(ledgerParse(ctx.adapter.read()), 13);
+  var rows = ledgerParse(ctx.adapter.read());
+  return ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
+}
+
+/* ===== 앱설정 탭 =====
+ * A: 대분류 | B: 소분류 | D: 결제자 | F: 결제수단  (2행부터, 위에서부터 순서대로)
+ * 탭이 없으면 기존 내역에서 목록을 뽑아 새로 만들어요. 시트에서 직접 고쳐도 돼요.
+ */
+var SETTINGS_SHEET = '앱설정';
+
+function settingsSheet_(ctx, rows) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SETTINGS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(SETTINGS_SHEET);
+    writeSettings_(sh, ledgerSettingsFromRows(rows || ledgerParse(ctx.adapter.read())));
+  }
+  return sh;
+}
+
+function readSettings_(sh) {
+  var st = { categories: [], payers: [], methods: [] };
+  var last = sh.getLastRow();
+  if (last < 2) return st;
+  var vals = sh.getRange(2, 1, last - 1, 6).getDisplayValues();
+  var index = {};
+  vals.forEach(function (r) {
+    var major = String(r[0]).trim();
+    var minor = String(r[1]).trim();
+    if (major) {
+      if (!(major in index)) {
+        index[major] = st.categories.length;
+        st.categories.push({ major: major, minors: [] });
+      }
+      var c = st.categories[index[major]];
+      if (minor && c.minors.indexOf(minor) < 0) c.minors.push(minor);
+    }
+    var payer = String(r[3]).trim();
+    var method = String(r[5]).trim();
+    if (payer && st.payers.indexOf(payer) < 0) st.payers.push(payer);
+    if (method && st.methods.indexOf(method) < 0) st.methods.push(method);
+  });
+  return st;
+}
+
+function writeSettings_(sh, st) {
+  var pairs = [];
+  st.categories.forEach(function (c) {
+    if (!c.minors.length) pairs.push([c.major, '']);
+    c.minors.forEach(function (m) {
+      pairs.push([c.major, m]);
+    });
+  });
+  var n = Math.max(pairs.length, st.payers.length, st.methods.length, 1);
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    out.push([
+      pairs[i] ? pairs[i][0] : '',
+      pairs[i] ? pairs[i][1] : '',
+      '',
+      st.payers[i] || '',
+      '',
+      st.methods[i] || '',
+    ]);
+  }
+  var maxRows = Math.max(sh.getMaxRows(), n + 1);
+  if (sh.getMaxRows() < n + 1) sh.insertRowsAfter(sh.getMaxRows(), n + 1 - sh.getMaxRows());
+  sh.getRange(2, 1, maxRows - 1, 6).clearContent();
+  sh.getRange(1, 1, 1, 6).setValues([['대분류', '소분류', '', '결제자', '', '결제수단']]).setFontWeight('bold').setBackground('#EEF2FF');
+  sh.getRange(1, 3).setBackground(null);
+  sh.getRange(1, 5).setBackground(null);
+  sh.getRange(2, 1, n, 6).setValues(out);
+  sh.setFrozenRows(1);
+  sh.getRange(1, 8).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요.').setFontColor('#8A94A3');
 }
 
 function findHeader_(sh) {

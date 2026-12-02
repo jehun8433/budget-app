@@ -34,7 +34,8 @@
     "web": "expo start --web",
     "preview": "bash scripts/build-preview.sh",
     "gs": "node scripts/build-gs.cjs",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "test": "node scripts/build-gs.cjs && node tests/gs.test.cjs"
   },
   "private": true
 }

@@ -21,6 +21,18 @@ export interface LedgerData {
   categories: { major: string; minors: string[] }[];
   payers: string[];
   methods: string[];
+  managed?: boolean; // 시트의 '앱설정' 탭에서 목록을 관리 중 (시트 코드 v3 이상)
+}
+
+export type ListKind = 'category' | 'payer' | 'method';
+
+/** 앱설정 목록 바꾸기 */
+export interface SettingsChange {
+  op: 'add' | 'remove';
+  kind: ListKind;
+  major?: string;
+  minor?: string;
+  name?: string;
 }
 
 export interface NewEntry {
@@ -51,6 +63,6 @@ export interface RowFields {
 
 export interface SaveResult {
   row: number;
-  action: 'fill' | 'merge' | 'insert' | 'update' | 'delete';
+  action: 'fill' | 'merge' | 'insert' | 'update' | 'delete' | 'settings';
   newMonth: boolean;
 }

@@ -1,0 +1,95 @@
+// 구글 Apps Script 환경 흉내 (테스트용): SpreadsheetApp, PropertiesService 등
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const pad = (n) => String(n).padStart(2, '0');
+const display = (v) => (v instanceof Date ? `${v.getFullYear()}. ${v.getMonth() + 1}. ${v.getDate()}` : v === null || v === undefined ? '' : String(v));
+
+class Sheet {
+  constructor(name, grid = []) {
+    this.name = name;
+    this.grid = grid; // grid[r-1][c-1]
+    this.maxRows = 1000;
+  }
+  get(r, c) {
+    return (this.grid[r - 1] || [])[c - 1] ?? '';
+  }
+  set(r, c, v) {
+    while (this.grid.length < r) this.grid.push([]);
+    this.grid[r - 1][c - 1] = v;
+  }
+  getName() { return this.name; }
+  getLastRow() {
+    for (let r = this.grid.length; r > 0; r--) if ((this.grid[r - 1] || []).some((v) => v !== '' && v !== undefined && v !== null)) return r;
+    return 0;
+  }
+  getLastColumn() { return Math.max(0, ...this.grid.map((row) => row.length)); }
+  getMaxRows() { return this.maxRows; }
+  insertRowsAfter(_after, n) { this.maxRows += n; }
+  setFrozenRows() {}
+  getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+  column(c) { return Array.from({ length: this.getLastRow() }, (_, i) => this.get(i + 1, c)); }
+}
+
+class Range {
+  constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
+  each(fn) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) fn(this.r + i, this.c + j, i, j); }
+  getValues() { return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => this.sh.get(this.r + i, this.c + j))); }
+  getDisplayValues() { return this.getValues().map((row) => row.map(display)); }
+  setValues(vals) { this.each((r, c, i, j) => this.sh.set(r, c, vals[i][j])); return this; }
+  setValue(v) {
+    // 사용자가 입력한 것처럼 해석
+    if (typeof v === 'string') {
+      if (v.startsWith("'")) v = v.slice(1);
+      else if (/^\d{4}-\d{2}-\d{2}$/.test(v)) { const [y, m, d] = v.split('-').map(Number); v = new Date(y, m - 1, d); }
+      else if (/^-?\d+(\.\d+)?$/.test(v)) v = Number(v);
+    }
+    this.sh.set(this.r, this.c, v);
+    return this;
+  }
+  clearContent() { this.each((r, c) => this.sh.set(r, c, '')); return this; }
+  insertCells() {
+    const last = this.sh.getLastRow();
+    for (let col = this.c; col < this.c + this.nc; col++) {
+      for (let r = last; r >= this.r; r--) this.sh.set(r + this.nr, col, this.sh.get(r, col));
+      for (let r = this.r; r < this.r + this.nr; r++) this.sh.set(r, col, '');
+    }
+    return this;
+  }
+  deleteCells() {
+    const last = this.sh.getLastRow();
+    for (let col = this.c; col < this.c + this.nc; col++) {
+      for (let r = this.r; r <= last; r++) this.sh.set(r, col, this.sh.get(r + this.nr, col));
+    }
+    return this;
+  }
+  copyTo() { return this; }
+  setFontWeight() { return this; }
+  setBackground() { return this; }
+  setFontColor() { return this; }
+}
+
+function loadScript(sheets, props = {}) {
+  const ss = {
+    sheets,
+    getSheets: () => ss.sheets,
+    getSheetByName: (n) => ss.sheets.find((s) => s.name === n) || null,
+    insertSheet: (n) => { const s = new Sheet(n); ss.sheets.push(s); return s; },
+    getSpreadsheetTimeZone: () => 'Asia/Seoul',
+  };
+  const ctx = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {}, Dimension: { ROWS: 'ROWS' }, CopyPasteType: { PASTE_FORMAT: 'FORMAT' } },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; } }) },
+    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
+    Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` },
+    module: undefined,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../sheet/Code.gs'), 'utf8'), ctx);
+  const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);
+  return { ss, ctx, post, props };
+}
+
+module.exports = { Sheet, loadScript };

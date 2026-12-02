@@ -96,7 +96,7 @@ function ledgerBlocks(rows) {
 }
 
 /** 앱에 보낼 데이터: 최근 달 묶음 + 카테고리/결제자/결제수단 목록 (시트 순서대로) */
-function ledgerData(rows, limit) {
+function ledgerData(rows, limit, settings) {
   var blocks = ledgerBlocks(rows);
   var cats = [];
   var catIndex = {};
@@ -116,39 +116,67 @@ function ledgerData(rows, limit) {
       if (r.method && r.method !== '-' && methods.indexOf(r.method) < 0) methods.push(r.method);
     });
   });
+  if (settings) {
+    return {
+      months: blocks.slice(0, limit || 13),
+      categories: settings.categories,
+      payers: settings.payers,
+      methods: settings.methods,
+      managed: true, // 앱설정 탭에서 관리 중
+    };
+  }
   return {
     months: blocks.slice(0, limit || 13),
     categories: cats,
     payers: payers,
     methods: methods,
+    managed: false,
   };
+}
+
+function ledgerCompare(a, b) {
+  return String(a).localeCompare(String(b), 'ko');
 }
 
 function ledgerLast(list) {
   return list.length ? list[list.length - 1] : null;
 }
 
-/** 새 달 묶음을 맨 위에 만들기: 바로 위(최신) 달의 항목 구성을 복사, 금액·날짜는 비움 */
-function ledgerCreateMonth(adapter, top, newMonth) {
-  // 고정 항목(내용에 금액 표기가 없는 줄)은 내용까지 그대로,
-  // 그때그때 쓴 줄은 (소분류, 결제자, 결제수단) 조합마다 빈 줄 하나로
+/**
+ * 새 달 묶음을 맨 위에 만들기: 바로 위(최신) 달의 항목 구성을 복사, 금액·날짜는 비움
+ * - 빈 줄(미리 만들어 둔 칸)과 고정 항목(내용에 금액 표기 없음)은 그대로 복사
+ * - 그때그때 쓴 줄(내용에 '(22)' 같은 금액 표기)은 최근 3달 중 2달 이상 나온 분류만 빈 줄로 복사
+ *   (재산세·선물처럼 가끔 쓰는 건 빼고, 식비·외식처럼 매달 쓰는 건 남김)
+ */
+function ledgerCreateMonth(adapter, blocks, newMonth) {
+  var top = blocks[0];
+  var recent = blocks.slice(0, 3);
+  var monthsWith = function (major, minor) {
+    return recent.filter(function (b) {
+      return b.rows.some(function (r) {
+        return r.major === major && r.minor === minor;
+      });
+    }).length;
+  };
   var fixed = {};
   top.rows.forEach(function (r) {
-    if (!ledgerHasTag(r.memo)) fixed[[r.major, r.minor, r.payer, r.method].join('|')] = true;
+    if (r.amount === null || !ledgerHasTag(r.memo)) fixed[[r.major, r.minor, r.payer, r.method].join('|')] = true;
   });
   var seen = {};
   var template = [];
   top.rows.forEach(function (r) {
-    var tagged = ledgerHasTag(r.memo);
+    var oneOff = r.amount !== null && ledgerHasTag(r.memo);
     var combo = [r.major, r.minor, r.payer, r.method].join('|');
-    if (tagged && fixed[combo]) return;
-    var key = tagged ? combo : combo + '|' + r.memo;
+    if (oneOff && (fixed[combo] || monthsWith(r.major, r.minor) < 2)) return;
+    var memo = ledgerHasTag(r.memo) ? '' : r.memo;
+    var key = oneOff ? combo : combo + '|' + memo + '|' + r.row;
     if (seen[key]) return;
     seen[key] = true;
-    template.push({ src: r, memo: tagged ? '' : r.memo });
+    template.push({ src: r, memo: memo });
   });
   var first = top.rows[0].row;
   var n = template.length;
+  if (!n) throw new Error('지난달에 복사할 항목이 없어요');
   adapter.insertRows(first, n);
   adapter.copyFormat(first + n, first, n);
   template.forEach(function (t, i) {
@@ -189,7 +217,7 @@ function ledgerAdd(adapter, e) {
     if (!top) throw new Error('시트에 기존 내역이 하나도 없어요');
     if (y * 12 + m <= top.year * 12 + top.month)
       throw new Error(m + '월 줄이 시트에 없어서 넣을 수 없어요');
-    ledgerCreateMonth(adapter, top, m);
+    ledgerCreateMonth(adapter, blocks, m);
     newMonth = true;
     blocks = ledgerBlocks(ledgerParse(adapter.read()));
     blk = blocks[0];
@@ -239,7 +267,7 @@ function ledgerAdd(adapter, e) {
     return { row: mergeTo.row, action: 'merge', newMonth: newMonth };
   }
 
-  // ③ 새 줄: 같은 소분류 → 같은 대분류 → 그 달 마지막 줄 아래
+  // ③ 새 줄: 같은 소분류 아래 → 같은 대분류 끝 → 가나다 순서상 앞 대분류 끝 → 그 달 맨 위
   var anchor =
     ledgerLast(same) ||
     ledgerLast(
@@ -247,10 +275,22 @@ function ledgerAdd(adapter, e) {
         return r.major === e.major;
       }),
     ) ||
-    ledgerLast(blk.rows);
-  var at = anchor.row + 1;
-  adapter.insertRows(at, 1);
-  adapter.copyFormat(anchor.row, at, 1);
+    ledgerLast(
+      blk.rows.filter(function (r) {
+        return ledgerCompare(r.major, e.major) < 0;
+      }),
+    );
+  var at, formatFrom;
+  if (anchor) {
+    at = anchor.row + 1;
+    adapter.insertRows(at, 1);
+    formatFrom = anchor.row;
+  } else {
+    at = blk.rows[0].row;
+    adapter.insertRows(at, 1);
+    formatFrom = at + 1;
+  }
+  adapter.copyFormat(formatFrom, at, 1);
   adapter.writeRow(at, {
     월: blk.month,
     대분류: e.major,
@@ -293,6 +333,91 @@ function ledgerDelete(adapter, row, expect) {
   return { row: row, action: 'delete', newMonth: false };
 }
 
+
+/* ===== 앱설정 (분류·결제자·결제수단 목록) ===== */
+
+/** 시트 내역에서 목록 만들기 (앱설정 탭이 처음 생길 때) */
+function ledgerSettingsFromRows(rows) {
+  var cats = {};
+  var payers = [];
+  var methods = [];
+  rows.forEach(function (r) {
+    if (r.month === null) return;
+    if (r.major) {
+      cats[r.major] = cats[r.major] || [];
+      if (r.minor && cats[r.major].indexOf(r.minor) < 0) cats[r.major].push(r.minor);
+    }
+    if (r.payer && r.payer !== '-' && payers.indexOf(r.payer) < 0) payers.push(r.payer);
+    if (r.method && r.method !== '-' && methods.indexOf(r.method) < 0) methods.push(r.method);
+  });
+  var majors = Object.keys(cats).sort(ledgerCompare);
+  return {
+    categories: majors.map(function (m) {
+      return { major: m, minors: cats[m].slice().sort(ledgerCompare) };
+    }),
+    payers: payers,
+    methods: methods,
+  };
+}
+
+/** 목록 바꾸기. op = {op:'add'|'remove', kind:'category'|'payer'|'method', major, minor, name} */
+function ledgerSettingsApply(st, op) {
+  var name = ledgerStr(op.name);
+  var major = ledgerStr(op.major);
+  var minor = ledgerStr(op.minor);
+  var next = {
+    categories: st.categories.map(function (c) {
+      return { major: c.major, minors: c.minors.slice() };
+    }),
+    payers: st.payers.slice(),
+    methods: st.methods.slice(),
+  };
+  var find = function (m) {
+    return next.categories.filter(function (c) {
+      return c.major === m;
+    })[0];
+  };
+  if (op.kind === 'category') {
+    if (!major) throw new Error('대분류 이름을 적어 주세요');
+    var c = find(major);
+    if (op.op === 'add') {
+      if (!c) {
+        c = { major: major, minors: [] };
+        next.categories.push(c);
+      } else if (!minor) throw new Error("'" + major + "'은(는) 이미 있어요");
+      if (minor) {
+        if (c.minors.indexOf(minor) >= 0) throw new Error("'" + minor + "'은(는) 이미 있어요");
+        c.minors.push(minor);
+        c.minors.sort(ledgerCompare);
+      }
+      next.categories.sort(function (a, b) {
+        return ledgerCompare(a.major, b.major);
+      });
+    } else {
+      if (!c) throw new Error("'" + major + "'이(가) 없어요");
+      if (minor) c.minors = c.minors.filter(function (x) {
+        return x !== minor;
+      });
+      else next.categories = next.categories.filter(function (x) {
+        return x.major !== major;
+      });
+    }
+    return next;
+  }
+  var key = op.kind === 'payer' ? 'payers' : op.kind === 'method' ? 'methods' : null;
+  if (!key) throw new Error('알 수 없는 목록이에요');
+  if (!name) throw new Error('이름을 적어 주세요');
+  if (op.op === 'add') {
+    if (next[key].indexOf(name) >= 0) throw new Error("'" + name + "'은(는) 이미 있어요");
+    next[key].push(name);
+  } else {
+    next[key] = next[key].filter(function (x) {
+      return x !== name;
+    });
+  }
+  return next;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -303,6 +428,8 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerUpdate: ledgerUpdate,
     ledgerDelete: ledgerDelete,
     ledgerTag: ledgerTag,
+    ledgerSettingsFromRows: ledgerSettingsFromRows,
+    ledgerSettingsApply: ledgerSettingsApply,
   };
 }
 
@@ -331,6 +458,11 @@ function doPost(e) {
       if (body.action === 'add') result = ledgerAdd(ctx.adapter, body.entry);
       else if (body.action === 'update') result = ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
       else if (body.action === 'delete') result = ledgerDelete(ctx.adapter, body.row, body.expect);
+      else if (body.action === 'settings') {
+        var sh = settingsSheet_(ctx);
+        writeSettings_(sh, ledgerSettingsApply(readSettings_(sh), body.change));
+        result = { row: 0, action: 'settings', newMonth: false };
+      }
       else throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
       SpreadsheetApp.flush();
       return { result: result, data: loadData_() };
@@ -389,7 +521,80 @@ function respond_(fn) {
 
 function loadData_() {
   var ctx = context_();
-  return ledgerData(ledgerParse(ctx.adapter.read()), 13);
+  var rows = ledgerParse(ctx.adapter.read());
+  return ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
+}
+
+/* ===== 앱설정 탭 =====
+ * A: 대분류 | B: 소분류 | D: 결제자 | F: 결제수단  (2행부터, 위에서부터 순서대로)
+ * 탭이 없으면 기존 내역에서 목록을 뽑아 새로 만들어요. 시트에서 직접 고쳐도 돼요.
+ */
+var SETTINGS_SHEET = '앱설정';
+
+function settingsSheet_(ctx, rows) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(SETTINGS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(SETTINGS_SHEET);
+    writeSettings_(sh, ledgerSettingsFromRows(rows || ledgerParse(ctx.adapter.read())));
+  }
+  return sh;
+}
+
+function readSettings_(sh) {
+  var st = { categories: [], payers: [], methods: [] };
+  var last = sh.getLastRow();
+  if (last < 2) return st;
+  var vals = sh.getRange(2, 1, last - 1, 6).getDisplayValues();
+  var index = {};
+  vals.forEach(function (r) {
+    var major = String(r[0]).trim();
+    var minor = String(r[1]).trim();
+    if (major) {
+      if (!(major in index)) {
+        index[major] = st.categories.length;
+        st.categories.push({ major: major, minors: [] });
+      }
+      var c = st.categories[index[major]];
+      if (minor && c.minors.indexOf(minor) < 0) c.minors.push(minor);
+    }
+    var payer = String(r[3]).trim();
+    var method = String(r[5]).trim();
+    if (payer && st.payers.indexOf(payer) < 0) st.payers.push(payer);
+    if (method && st.methods.indexOf(method) < 0) st.methods.push(method);
+  });
+  return st;
+}
+
+function writeSettings_(sh, st) {
+  var pairs = [];
+  st.categories.forEach(function (c) {
+    if (!c.minors.length) pairs.push([c.major, '']);
+    c.minors.forEach(function (m) {
+      pairs.push([c.major, m]);
+    });
+  });
+  var n = Math.max(pairs.length, st.payers.length, st.methods.length, 1);
+  var out = [];
+  for (var i = 0; i < n; i++) {
+    out.push([
+      pairs[i] ? pairs[i][0] : '',
+      pairs[i] ? pairs[i][1] : '',
+      '',
+      st.payers[i] || '',
+      '',
+      st.methods[i] || '',
+    ]);
+  }
+  var maxRows = Math.max(sh.getMaxRows(), n + 1);
+  if (sh.getMaxRows() < n + 1) sh.insertRowsAfter(sh.getMaxRows(), n + 1 - sh.getMaxRows());
+  sh.getRange(2, 1, maxRows - 1, 6).clearContent();
+  sh.getRange(1, 1, 1, 6).setValues([['대분류', '소분류', '', '결제자', '', '결제수단']]).setFontWeight('bold').setBackground('#EEF2FF');
+  sh.getRange(1, 3).setBackground(null);
+  sh.getRange(1, 5).setBackground(null);
+  sh.getRange(2, 1, n, 6).setValues(out);
+  sh.setFrozenRows(1);
+  sh.getRange(1, 8).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요.').setFontColor('#8A94A3');
 }
 
 function findHeader_(sh) {

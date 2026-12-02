@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
-import { demoRows } from './demoSheet';
-import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult } from './types';
+import { demoRows, demoSettings } from './demoSheet';
+import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -14,6 +14,7 @@ export interface Backend {
   add(e: NewEntry): Promise<SaveResponse>;
   update(row: number, expect: RowExpect, fields: RowFields): Promise<SaveResponse>;
   remove(row: number, expect: RowExpect): Promise<SaveResponse>;
+  settings(change: SettingsChange): Promise<SaveResponse>;
 }
 
 export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | '';
@@ -54,7 +55,7 @@ export function sheetBackend(url: string, pin: string): Backend {
     }
     if (!json.ok) {
       // PIN 기능 이전 버전의 시트 코드
-      if (!json.code && /알 수 없는 요청/.test(json.error || ''))
+      if (json.code === 'UNKNOWN_ACTION' || (!json.code && /알 수 없는 요청/.test(json.error || '')))
         throw new LedgerError('OUTDATED', '시트 쪽 코드가 예전 버전이에요. 새 코드로 업데이트해 주세요.');
       throw new LedgerError(json.code || '', json.error || '알 수 없는 오류가 났어요');
     }
@@ -70,6 +71,7 @@ export function sheetBackend(url: string, pin: string): Backend {
     add: (entry) => save({ action: 'add', entry }),
     update: (row, expect, fields) => save({ action: 'update', row, expect, fields }),
     remove: (row, expect) => save({ action: 'delete', row, expect }),
+    settings: (change) => save({ action: 'settings', change }),
   };
 }
 
@@ -95,7 +97,8 @@ export function memoryAdapter(rows: Record<string, unknown>[]): SheetAdapter & {
 
 export function demoBackend(): Backend {
   const adapter = memoryAdapter(demoRows());
-  const data = () => core.ledgerData(core.ledgerParse(adapter.read()), 13);
+  let settings = demoSettings();
+  const data = () => core.ledgerData(core.ledgerParse(adapter.read()), 13, settings);
   const wrap = async (fn: () => SaveResult): Promise<SaveResponse> => {
     await new Promise((r) => setTimeout(r, 300));
     const result = fn();
@@ -107,5 +110,10 @@ export function demoBackend(): Backend {
     add: (e) => wrap(() => core.ledgerAdd(adapter, e)),
     update: (row, expect, fields) => wrap(() => core.ledgerUpdate(adapter, row, expect, fields)),
     remove: (row, expect) => wrap(() => core.ledgerDelete(adapter, row, expect)),
+    settings: (change) =>
+      wrap(() => {
+        settings = core.ledgerSettingsApply(settings, change);
+        return { row: 0, action: 'settings', newMonth: false };
+      }),
   };
 }

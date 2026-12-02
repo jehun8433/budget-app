@@ -1,4 +1,4 @@
-import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult } from '../src/types';
+import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange } from '../src/types';
 
 export interface RawRow {
   r: number;
@@ -13,7 +13,14 @@ export interface SheetAdapter {
 }
 export const LEDGER_FIELDS: string[];
 export function ledgerParse(raw: RawRow[]): any[];
-export function ledgerData(rows: any[], limit?: number): LedgerData;
+export interface Settings {
+  categories: { major: string; minors: string[] }[];
+  payers: string[];
+  methods: string[];
+}
+export function ledgerData(rows: any[], limit?: number, settings?: Settings): LedgerData;
+export function ledgerSettingsFromRows(rows: any[]): Settings;
+export function ledgerSettingsApply(st: Settings, change: SettingsChange): Settings;
 export function ledgerAdd(adapter: SheetAdapter, e: NewEntry): SaveResult;
 export function ledgerUpdate(adapter: SheetAdapter, row: number, expect: RowExpect, fields: RowFields): SaveResult;
 export function ledgerDelete(adapter: SheetAdapter, row: number, expect: RowExpect): SaveResult;
