@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
-import code from '../generated/appsScript';
+import { CopyCodeButton, PIN_STEP } from './ScriptGuide';
 import { colors } from '../theme';
 
 interface Props {
   initialUrl?: string;
-  onConnect: (url: string) => Promise<void>;
+  onConnect: (url: string, pin: string) => Promise<void>;
   onDemo: () => void;
   onCancel?: () => void;
 }
@@ -14,6 +13,7 @@ interface Props {
 const STEPS: { title: string; body: string }[] = [
   { title: '시트에서 Apps Script 열기', body: '가계부 구글시트를 열고 상단 메뉴 [확장 프로그램] → [Apps Script]를 누르세요. (컴퓨터에서 하는 게 편해요)' },
   { title: '코드 붙여넣기', body: '아래 [코드 복사] 버튼을 누르고, 편집기에 있던 내용을 모두 지운 뒤 붙여넣고 💾 저장하세요.' },
+  PIN_STEP,
   {
     title: '웹 앱으로 배포',
     body: "오른쪽 위 [배포] → [새 배포] → 톱니바퀴에서 [웹 앱] 선택.\n· 실행 계정: 나\n· 액세스 권한: 모든 사용자 ('Google 계정이 있는 모든 사용자' 아님!)\n[배포]를 누르세요.",
@@ -22,24 +22,14 @@ const STEPS: { title: string; body: string }[] = [
     title: '권한 허용',
     body: "구글 계정을 고르고 'Google에서 확인하지 않은 앱' 화면이 나오면 [고급] → [(프로젝트 이름)(으)로 이동] → [허용]. 본인이 만든 코드라서 괜찮아요.",
   },
-  { title: '주소 붙여넣기', body: "마지막에 나오는 '웹 앱 URL'(https://script.google.com/macros/s/…/exec)을 복사해서 아래 칸에 붙여넣으세요." },
+  { title: '주소 붙여넣기', body: "마지막에 나오는 '웹 앱 URL'(https://script.google.com/macros/s/…/exec)을 복사해서 아래 칸에 붙여넣고, 3번에서 정한 PIN을 입력하세요." },
 ];
 
 export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCancel }: Props) {
   const [url, setUrl] = useState(initialUrl);
-  const [copied, setCopied] = useState(false);
+  const [pin, setPin] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const copy = async () => {
-    try {
-      await Clipboard.setStringAsync(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
-    } catch {
-      setError('복사하지 못했어요. GitHub의 sheet/Code.gs 파일을 열어 복사해 주세요.');
-    }
-  };
 
   const connect = async () => {
     const u = url.trim();
@@ -47,10 +37,14 @@ export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCanc
       setError('https://script.google.com/macros/s/…/exec 형태의 주소를 붙여넣어 주세요');
       return;
     }
+    if (!pin.trim()) {
+      setError('PIN을 입력해 주세요');
+      return;
+    }
     setError('');
     setBusy(true);
     try {
-      await onConnect(u);
+      await onConnect(u, pin.trim());
     } catch (e: any) {
       setError(e?.message || '연결하지 못했어요');
       setBusy(false);
@@ -77,11 +71,7 @@ export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCanc
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={styles.stepTitle}>{s.title}</Text>
             <Text style={styles.stepBody}>{s.body}</Text>
-            {i === 1 && (
-              <Pressable onPress={copy} style={[styles.copyBtn, copied && { backgroundColor: colors.ok }]}>
-                <Text style={styles.copyText}>{copied ? '복사됐어요 ✓' : '코드 복사'}</Text>
-              </Pressable>
-            )}
+            {i === 1 && <CopyCodeButton />}
           </View>
         </View>
       ))}
@@ -97,6 +87,19 @@ export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCanc
         placeholderTextColor={colors.faint}
         autoCapitalize="none"
         autoCorrect={false}
+      />
+      <TextInput
+        style={[styles.input, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}]}
+        value={pin}
+        onChangeText={(t) => {
+          setPin(t);
+          setError('');
+        }}
+        placeholder="PIN"
+        placeholderTextColor={colors.faint}
+        secureTextEntry
+        keyboardType="number-pad"
+        maxLength={20}
       />
       {!!error && <Text style={styles.error}>{error}</Text>}
       <Pressable onPress={connect} style={[styles.primaryBtn, busy && { opacity: 0.6 }]} disabled={busy}>
@@ -119,8 +122,6 @@ const styles = StyleSheet.create({
   numText: { color: '#fff', fontWeight: '700', fontSize: 13 },
   stepTitle: { fontSize: 15, fontWeight: '700', color: colors.text },
   stepBody: { fontSize: 14, color: colors.sub, lineHeight: 21 },
-  copyBtn: { marginTop: 8, alignSelf: 'flex-start', backgroundColor: colors.primary, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 9 },
-  copyText: { color: '#fff', fontWeight: '700', fontSize: 14 },
   input: {
     marginTop: 8,
     backgroundColor: colors.card,

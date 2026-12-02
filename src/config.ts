@@ -4,6 +4,7 @@ export interface Config {
   mode: 'sheet' | 'demo' | null;
   url: string;
   me: string; // 이 기기를 쓰는 결제자
+  pin: string; // 시트 PIN (이 기기에만 저장)
 }
 
 const KEY = 'budget-config-v2';
@@ -11,9 +12,9 @@ const KEY = 'budget-config-v2';
 export async function loadConfig(): Promise<Config> {
   try {
     const raw = await AsyncStorage.getItem(KEY);
-    if (raw) return { mode: null, url: '', me: '', ...JSON.parse(raw) };
+    if (raw) return { mode: null, url: '', me: '', pin: '', ...JSON.parse(raw) };
   } catch {}
-  return { mode: null, url: '', me: '' };
+  return { mode: null, url: '', me: '', pin: '' };
 }
 
 export async function saveConfig(c: Config): Promise<void> {

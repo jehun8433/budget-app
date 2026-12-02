@@ -312,14 +312,17 @@ if (typeof module !== 'undefined' && module.exports) {
 var SHEET_NAME = '';
 
 function doGet(e) {
+  // 주소 확인용. 데이터는 PIN과 함께 POST로만 내려줘요.
   return respond_(function () {
-    return { data: loadData_() };
+    return { app: 'budget', version: 2 };
   });
 }
 
 function doPost(e) {
   return respond_(function () {
     var body = JSON.parse(e.postData.contents);
+    checkPin_(body.pin);
+    if (body.action === 'data') return { data: loadData_() };
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -328,7 +331,7 @@ function doPost(e) {
       if (body.action === 'add') result = ledgerAdd(ctx.adapter, body.entry);
       else if (body.action === 'update') result = ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
       else if (body.action === 'delete') result = ledgerDelete(ctx.adapter, body.row, body.expect);
-      else throw new Error('알 수 없는 요청이에요');
+      else throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
       SpreadsheetApp.flush();
       return { result: result, data: loadData_() };
     } finally {
@@ -337,13 +340,49 @@ function doPost(e) {
   });
 }
 
+/* ===== PIN 잠금 =====
+ * PIN은 코드가 아니라 [프로젝트 설정 → 스크립트 속성]의 'PIN' 항목에 저장해요.
+ * 5번 틀리면 10분 동안 잠겨요.
+ */
+var PIN_MAX_FAILS = 5;
+var PIN_LOCK_MINUTES = 10;
+
+function codeError_(code, message) {
+  var err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function checkPin_(pin) {
+  var props = PropertiesService.getScriptProperties();
+  var real = String(props.getProperty('PIN') || '').trim();
+  if (!real)
+    throw codeError_('PIN_NOT_SET', "시트 쪽에 PIN이 아직 없어요. Apps Script ⚙️ 프로젝트 설정 → 스크립트 속성에 'PIN'을 추가해 주세요.");
+  var lockUntil = Number(props.getProperty('PIN_LOCK_UNTIL') || 0);
+  if (Date.now() < lockUntil)
+    throw codeError_('PIN_LOCKED', 'PIN을 여러 번 틀려서 잠겼어요. ' + Math.ceil((lockUntil - Date.now()) / 60000) + '분 뒤에 다시 해 주세요.');
+  pin = String(pin || '').trim();
+  if (!pin) throw codeError_('PIN_REQUIRED', 'PIN을 입력해 주세요');
+  if (pin !== real) {
+    var fails = Number(props.getProperty('PIN_FAILS') || 0) + 1;
+    if (fails >= PIN_MAX_FAILS) {
+      props.setProperty('PIN_LOCK_UNTIL', String(Date.now() + PIN_LOCK_MINUTES * 60000));
+      props.setProperty('PIN_FAILS', '0');
+      throw codeError_('PIN_LOCKED', 'PIN을 ' + PIN_MAX_FAILS + '번 틀려서 ' + PIN_LOCK_MINUTES + '분 동안 잠겼어요.');
+    }
+    props.setProperty('PIN_FAILS', String(fails));
+    throw codeError_('PIN_WRONG', 'PIN이 틀렸어요. (남은 기회 ' + (PIN_MAX_FAILS - fails) + '번)');
+  }
+  if (props.getProperty('PIN_FAILS') && props.getProperty('PIN_FAILS') !== '0') props.setProperty('PIN_FAILS', '0');
+}
+
 function respond_(fn) {
   var out;
   try {
     out = fn();
     out.ok = true;
   } catch (err) {
-    out = { ok: false, error: String((err && err.message) || err) };
+    out = { ok: false, error: String((err && err.message) || err), code: (err && err.code) || '' };
   }
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }

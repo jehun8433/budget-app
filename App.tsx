@@ -5,6 +5,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  ScrollView,
   SectionList,
   StyleSheet,
   Text,
@@ -17,7 +18,9 @@ import StatsView from './src/components/StatsView';
 import SetupScreen from './src/components/SetupScreen';
 import SettingsModal from './src/components/SettingsModal';
 import Chips from './src/components/Chips';
-import { demoBackend, sheetBackend, type Backend, type SaveResponse } from './src/api';
+import PinScreen from './src/components/PinScreen';
+import ScriptGuide from './src/components/ScriptGuide';
+import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from './src/api';
 import { loadConfig, saveConfig, takeConnectFromUrl, type Config } from './src/config';
 import type { LedgerData, NewEntry, RowFields, SheetRow } from './src/types';
 import { formatWon, shortDate } from './src/utils';
@@ -31,6 +34,7 @@ function Main() {
   const [data, setData] = useState<LedgerData | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState('');
+  const [blocker, setBlocker] = useState<LedgerError | null>(null); // PIN 필요 / 시트 코드 업데이트 필요
   const [monthIdx, setMonthIdx] = useState(0);
   const [tab, setTab] = useState<Tab>('list');
   const [form, setForm] = useState<FormTarget>(null);
@@ -54,7 +58,7 @@ function Main() {
       if (!c.mode && process.env.EXPO_PUBLIC_SEED === '1') c = { ...c, mode: 'demo', me: c.me || '제훈' };
       await saveConfig(c);
       setConfig(c);
-      if (c.mode === 'sheet' && c.url) setBackend(sheetBackend(c.url));
+      if (c.mode === 'sheet' && c.url) setBackend(sheetBackend(c.url, c.pin));
       if (c.mode === 'demo') setBackend(demoBackend());
     })();
   }, []);
@@ -65,7 +69,12 @@ function Main() {
     setLoadError('');
     try {
       setData(await backend.load());
+      setBlocker(null);
     } catch (e: any) {
+      if (e instanceof LedgerError && (isPinError(e) || e.code === 'PIN_NOT_SET' || e.code === 'OUTDATED')) {
+        setBlocker(e);
+        setData(null);
+      }
       setLoadError(e?.message || '시트를 불러오지 못했어요');
     } finally {
       setLoading(false);
@@ -109,8 +118,22 @@ function Main() {
     showToast(`${r.newMonth ? '새 달 줄을 만들고 ' : ''}${label} ${msg}${r.action !== 'delete' ? ` (${r.row}행)` : ''}`);
   };
 
+  // 저장 중 PIN이 바뀌었거나 잠기면 PIN 화면으로
+  const guard = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (isPinError(e)) {
+        setForm(null);
+        setData(null);
+        setBlocker(e as LedgerError);
+      }
+      throw e;
+    }
+  };
+
   const onAdd = async (e: NewEntry) => {
-    const res = await backend!.add(e);
+    const res = await guard(() => backend!.add(e));
     const [y, m] = e.date.split('-').map(Number);
     const idx = res.data.months.findIndex((b) => b.year === y && b.month === m);
     setMonthIdx(Math.max(0, idx));
@@ -118,18 +141,36 @@ function Main() {
   };
   const expectOf = (r: SheetRow) => ({ major: r.major, minor: r.minor, memo: r.memo });
   const onUpdate = async (r: SheetRow, f: RowFields) => {
-    const res = await backend!.update(r.row, expectOf(r), f);
+    const res = await guard(() => backend!.update(r.row, expectOf(r), f));
     if (r.amount === null && f.amount) res.result = { ...res.result, action: 'fill' };
     applySave(res, r.minor);
   };
-  const onDelete = async (r: SheetRow) => applySave(await backend!.remove(r.row, expectOf(r)), r.minor);
+  const onDelete = async (r: SheetRow) => applySave(await guard(() => backend!.remove(r.row, expectOf(r))), r.minor);
 
-  const connect = async (url: string) => {
-    const b = sheetBackend(url);
-    await b.load(); // 연결 확인
-    await updateConfig({ ...(config as Config), mode: 'sheet', url });
+  const connect = async (url: string, pin: string) => {
+    const b = sheetBackend(url, pin);
+    await b.load(); // 연결·PIN 확인
+    await updateConfig({ ...(config as Config), mode: 'sheet', url, pin });
+    setBlocker(null);
     setBackend(b);
     setSetupOpen(false);
+  };
+  const submitPin = async (pin: string) => {
+    const b = sheetBackend(config!.url, pin);
+    try {
+      const d = await b.load();
+      await updateConfig({ ...(config as Config), pin });
+      setBackend(b);
+      setData(d);
+      setBlocker(null);
+    } catch (e: any) {
+      setBlocker(e instanceof LedgerError ? e : new LedgerError('', e?.message || '확인하지 못했어요'));
+    }
+  };
+  const forgetPin = async () => {
+    await updateConfig({ ...(config as Config), pin: '' });
+    setBackend(sheetBackend(config!.url, ''));
+    setSettingsOpen(false);
   };
   const startDemo = async () => {
     await updateConfig({ ...(config as Config), mode: 'demo' });
@@ -137,7 +178,8 @@ function Main() {
     setSetupOpen(false);
   };
   const disconnect = async () => {
-    await updateConfig({ mode: null, url: '', me: config?.me ?? '' });
+    await updateConfig({ mode: null, url: '', me: config?.me ?? '', pin: '' });
+    setBlocker(null);
     setBackend(null);
     setData(null);
     setSettingsOpen(false);
@@ -180,6 +222,39 @@ function Main() {
           onDemo={startDemo}
           onCancel={backend ? () => setSetupOpen(false) : undefined}
         />
+      </SafeAreaView>
+    );
+  }
+
+  if (blocker && isPinError(blocker)) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <StatusBar style="dark" />
+        <PinScreen
+          message={blocker.code === 'PIN_REQUIRED' ? '' : blocker.message}
+          locked={blocker.code === 'PIN_LOCKED'}
+          onSubmit={submitPin}
+          onOther={() => setSetupOpen(true)}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (blocker) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <StatusBar style="dark" />
+        <ScrollView contentContainerStyle={styles.fixBody}>
+          <Text style={styles.fixTitle}>시트 쪽 설정이 필요해요</Text>
+          <Text style={styles.fixLead}>{blocker.message}</Text>
+          <ScriptGuide />
+          <Pressable style={[styles.retry, { alignSelf: 'stretch', alignItems: 'center', marginTop: 16, paddingVertical: 14 }]} onPress={refresh}>
+            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.retryText}>다 했어요, 다시 연결</Text>}
+          </Pressable>
+          <Pressable onPress={() => setSetupOpen(true)} style={{ alignItems: 'center', paddingVertical: 14 }}>
+            <Text style={{ color: colors.sub, textDecorationLine: 'underline' }}>다른 시트 연결하기</Text>
+          </Pressable>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -356,6 +431,7 @@ function Main() {
           setSetupOpen(true);
         }}
         onDisconnect={disconnect}
+        onForgetPin={forgetPin}
       />
 
       {!!toast && (
@@ -377,6 +453,9 @@ export default function App() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg },
+  fixBody: { padding: 20, paddingBottom: 60, maxWidth: 560, width: '100%', alignSelf: 'center' },
+  fixTitle: { fontSize: 22, fontWeight: '800', color: colors.text, marginTop: 12 },
+  fixLead: { fontSize: 15, color: colors.sub, lineHeight: 22, marginTop: 8, marginBottom: 18 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24 },
   demoBar: { backgroundColor: colors.warnSoft, paddingVertical: 9, paddingHorizontal: 16 },
   demoText: { color: colors.warn, fontSize: 13, fontWeight: '600', textAlign: 'center' },

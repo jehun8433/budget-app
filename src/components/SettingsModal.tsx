@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'rea
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import Chips from './Chips';
+import ScriptGuide from './ScriptGuide';
 import type { Config } from '../config';
 import { inviteLink } from '../config';
 import { colors } from '../theme';
@@ -15,10 +16,12 @@ interface Props {
   onSetMe: (me: string) => void;
   onReconnect: () => void;
   onDisconnect: () => void;
+  onForgetPin: () => void;
 }
 
-export default function SettingsModal({ visible, config, payers, onClose, onSetMe, onReconnect, onDisconnect }: Props) {
+export default function SettingsModal({ visible, config, payers, onClose, onSetMe, onReconnect, onDisconnect, onForgetPin }: Props) {
   const [copied, setCopied] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const link = config.mode === 'sheet' ? inviteLink(config.url) : '';
 
@@ -69,8 +72,8 @@ export default function SettingsModal({ visible, config, payers, onClose, onSetM
             <View style={styles.card}>
               <Text style={styles.cardTitle}>같이 쓰는 사람 초대</Text>
               <Text style={styles.cardSub}>
-                이 링크를 상대방 휴대폰에서 열면 같은 시트에 바로 연결돼요. 링크를 아는 사람은 누구나 가계부를 보고 쓸 수 있으니
-                두 분만 가지고 계세요.
+                이 링크를 상대방 휴대폰에서 열면 같은 시트에 연결돼요. PIN은 링크에 들어가지 않으니 상대방에게 따로(말로) 알려
+                주세요.
               </Text>
               <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
                 <Pressable style={[styles.btn, styles.btnPrimary, { flex: 1, marginTop: 0 }]} onPress={share}>
@@ -80,6 +83,27 @@ export default function SettingsModal({ visible, config, payers, onClose, onSetM
                   <Text style={styles.btnText}>{copied ? '복사됨 ✓' : '링크 복사'}</Text>
                 </Pressable>
               </View>
+            </View>
+          )}
+
+          {config.mode === 'sheet' && (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>보안</Text>
+              <Text style={styles.cardSub}>
+                휴대폰을 다른 사람에게 빌려줄 때는 PIN을 지워 두세요. 다음에 열 때 PIN을 다시 물어봐요. PIN을 바꾸려면 Apps Script
+                스크립트 속성의 PIN 값을 고치면 돼요.
+              </Text>
+              <Pressable style={styles.btn} onPress={onForgetPin}>
+                <Text style={styles.btnText}>이 휴대폰에서 PIN 지우기</Text>
+              </Pressable>
+              <Pressable style={styles.btn} onPress={() => setShowGuide((v) => !v)}>
+                <Text style={styles.btnText}>{showGuide ? '시트 코드 업데이트 방법 닫기' : '시트 코드 업데이트 방법'}</Text>
+              </Pressable>
+              {showGuide && (
+                <View style={{ marginTop: 12 }}>
+                  <ScriptGuide />
+                </View>
+              )}
             </View>
           )}
 

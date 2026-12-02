@@ -16,46 +16,60 @@ export interface Backend {
   remove(row: number, expect: RowExpect): Promise<SaveResponse>;
 }
 
-/** 구글 Apps Script 웹 앱 주소로 연결 */
-export function sheetBackend(url: string): Backend {
-  async function request(input: string, init?: RequestInit) {
+export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | '';
+
+export class LedgerError extends Error {
+  code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export const isPinError = (e: unknown) =>
+  e instanceof LedgerError && (e.code === 'PIN_REQUIRED' || e.code === 'PIN_WRONG' || e.code === 'PIN_LOCKED');
+
+/** 구글 Apps Script 웹 앱 주소로 연결. 모든 요청은 PIN과 함께 POST로 보냄 */
+export function sheetBackend(url: string, pin: string): Backend {
+  async function post(body: object) {
+    let res: Response;
     try {
-      return await fetch(input, init);
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ ...body, pin }),
+      });
     } catch {
-      throw new Error(
+      throw new LedgerError(
+        'NETWORK',
         "시트에 연결하지 못했어요. Apps Script [배포 관리]에서 액세스 권한이 '모든 사용자'인지 확인해 주세요. (그래도 안 되면 인터넷 연결과 주소를 확인해 주세요)",
       );
     }
-  }
-  async function parse(res: Response) {
     const text = await res.text();
     let json: any;
     try {
       json = JSON.parse(text);
     } catch {
-      throw new Error('시트 연결 주소가 올바르지 않거나, 배포 시 액세스 권한이 "모든 사용자"가 아니에요.');
+      throw new LedgerError('BAD_URL', "시트 연결 주소가 올바르지 않거나, 배포 시 액세스 권한이 '모든 사용자'가 아니에요.");
     }
-    if (!json.ok) throw new Error(json.error || '알 수 없는 오류가 났어요');
+    if (!json.ok) {
+      // PIN 기능 이전 버전의 시트 코드
+      if (!json.code && /알 수 없는 요청/.test(json.error || ''))
+        throw new LedgerError('OUTDATED', '시트 쪽 코드가 예전 버전이에요. 새 코드로 업데이트해 주세요.');
+      throw new LedgerError(json.code || '', json.error || '알 수 없는 오류가 났어요');
+    }
     return json;
   }
-  async function post(body: object): Promise<SaveResponse> {
-    const res = await request(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(body),
-    });
-    const json = await parse(res);
+  const save = async (body: object): Promise<SaveResponse> => {
+    const json = await post(body);
     return { result: json.result, data: json.data };
-  }
+  };
   return {
     kind: 'sheet',
-    async load() {
-      const res = await request(url + (url.includes('?') ? '&' : '?') + 'action=data&t=' + Date.now());
-      return (await parse(res)).data;
-    },
-    add: (entry) => post({ action: 'add', entry }),
-    update: (row, expect, fields) => post({ action: 'update', row, expect, fields }),
-    remove: (row, expect) => post({ action: 'delete', row, expect }),
+    load: async () => (await post({ action: 'data' })).data,
+    add: (entry) => save({ action: 'add', entry }),
+    update: (row, expect, fields) => save({ action: 'update', row, expect, fields }),
+    remove: (row, expect) => save({ action: 'delete', row, expect }),
   };
 }
 

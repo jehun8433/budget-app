@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -46,55 +46,72 @@ function guessMethod(data: LedgerData, payer: string, minor: string): string {
 const isWeb = Platform.OS === 'web';
 const noOutline = isWeb ? ({ outlineStyle: 'none' } as object) : {};
 
-export default function EntryForm({ target, data, me, onClose, onAdd, onUpdate, onDelete }: Props) {
-  const row = target?.kind === 'row' ? target.row : null;
-  const mode: 'new' | 'fill' | 'edit' = !row ? 'new' : row.amount === null ? 'fill' : 'edit';
+export default function EntryForm(props: Props) {
+  const { target, onClose } = props;
+  return (
+    <Modal visible={!!target} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      {target && <FormBody key={target.kind === 'row' ? `row-${target.row.row}-${target.row.memo}` : 'new'} {...props} target={target} />}
+    </Modal>
+  );
+}
 
-  const [date, setDate] = useState(toDateString(new Date()));
-  const [major, setMajor] = useState('');
-  const [minor, setMinor] = useState('');
-  const [amount, setAmount] = useState('');
-  const [memo, setMemo] = useState('');
-  const [payer, setPayer] = useState('');
-  const [method, setMethod] = useState('');
+function initial(target: Exclude<FormTarget, null>, data: LedgerData, me: string) {
+  const today = toDateString(new Date());
+  if (target.kind === 'row') {
+    const row = target.row;
+    const p = row.payer && row.payer !== '-' ? row.payer : me || data.payers[0] || '';
+    return {
+      date: row.date || today,
+      major: row.major,
+      minor: row.minor,
+      amount: row.amount === null ? '' : String(row.amount),
+      memo: row.amount === null ? '' : row.memo,
+      payer: row.payer === '-' ? '-' : p,
+      method: row.method || guessMethod(data, p, row.minor),
+    };
+  }
+  const c = data.categories[0];
+  const p = me || data.payers[0] || '';
+  return {
+    date: today,
+    major: c?.major ?? '',
+    minor: c?.minors[0] ?? '',
+    amount: '',
+    memo: '',
+    payer: p,
+    method: guessMethod(data, p, c?.minors[0] ?? ''),
+  };
+}
+
+function FormBody({ target, data, me, onClose, onAdd, onUpdate, onDelete }: Props & { target: Exclude<FormTarget, null> }) {
+  const row = target.kind === 'row' ? target.row : null;
+  const mode: 'new' | 'fill' | 'edit' = !row ? 'new' : row.amount === null ? 'fill' : 'edit';
+  const [init] = useState(() => initial(target, data, me));
+
+  const [date, setDate] = useState(init.date);
+  const [major, setMajor] = useState(init.major);
+  const [minor, setMinorState] = useState(init.minor);
+  const [amount, setAmount] = useState(init.amount);
+  const [memo, setMemo] = useState(init.memo);
+  const [payer, setPayerState] = useState(init.payer);
+  const [method, setMethod] = useState(init.method);
   const [methodTouched, setMethodTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  useEffect(() => {
-    if (!target) return;
-    setError('');
-    setSaving(false);
-    setConfirmDelete(false);
-    setMethodTouched(false);
-    const today = toDateString(new Date());
-    if (row) {
-      setMajor(row.major);
-      setMinor(row.minor);
-      setAmount(row.amount === null ? '' : String(row.amount));
-      setMemo(row.amount === null ? '' : row.memo);
-      setDate(row.date || today);
-      const p = row.payer && row.payer !== '-' ? row.payer : me || data.payers[0] || '';
-      setPayer(row.payer === '-' ? '-' : p);
-      setMethod(row.method || guessMethod(data, p, row.minor));
-    } else {
-      const c = data.categories[0];
-      setMajor(c?.major ?? '');
-      setMinor(c?.minors[0] ?? '');
-      setAmount('');
-      setMemo('');
-      setDate(today);
-      const p = me || data.payers[0] || '';
-      setPayer(p);
-      setMethod(guessMethod(data, p, c?.minors[0] ?? ''));
-    }
-  }, [target]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // 새 입력: 결제자·소분류가 바뀌면 결제수단 자동 추천
-  useEffect(() => {
-    if (mode === 'new' && !methodTouched && target) setMethod(guessMethod(data, payer, minor));
-  }, [payer, minor]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 새 입력: 결제자·소분류가 바뀌면 결제수단 자동 추천 (직접 고른 뒤에는 유지)
+  const suggest = (p: string, m: string) => {
+    if (mode === 'new' && !methodTouched) setMethod(guessMethod(data, p, m));
+  };
+  const setPayer = (p: string) => {
+    setPayerState(p);
+    suggest(p, minor);
+  };
+  const setMinor = (m: string) => {
+    setMinorState(m);
+    suggest(payer, m);
+  };
 
   const minors = useMemo(() => data.categories.find((c) => c.major === major)?.minors ?? [], [data, major]);
   const value = parseInt(amount.replace(/[^0-9]/g, ''), 10) || 0;
@@ -168,8 +185,7 @@ export default function EntryForm({ target, data, me, onClose, onAdd, onUpdate, 
   const payerOptions = row?.payer === '-' ? ['-', ...data.payers] : data.payers;
 
   return (
-    <Modal visible={!!target} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.header}>
             <Pressable onPress={onClose} hitSlop={10} disabled={saving}>
@@ -291,8 +307,7 @@ export default function EntryForm({ target, data, me, onClose, onAdd, onUpdate, 
             )}
           </ScrollView>
         </KeyboardAvoidingView>
-      </SafeAreaView>
-    </Modal>
+    </SafeAreaView>
   );
 }
 
