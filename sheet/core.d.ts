@@ -1,4 +1,4 @@
-import type { AssetInfo, Deduction, EventsInfo, IncomeRow, LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange, TableKey, TransferRow } from '../src/types';
+import type { AssetInfo, Budget, Deduction, EventsInfo, IncomeRow, LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange, TableKey, TransferRow } from '../src/types';
 
 export interface RawRow {
   r: number;
@@ -18,6 +18,7 @@ export interface Settings {
   payers: string[];
   methods: string[];
   deductions?: Deduction[];
+  budgets?: Budget[];
 }
 export interface Workbook {
   grid(sheet: string): any[][] | null;

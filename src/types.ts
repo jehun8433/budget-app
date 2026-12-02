@@ -26,10 +26,17 @@ export interface LedgerData {
   logicVersion?: number;
   sheetName?: string; // 지출 표가 있는 탭 이름
   deductions?: Deduction[]; // 월말 정산 때 사람별로 빼는 용돈·저축
+  budgets?: Budget[]; // 월 예산 (앱설정 탭 L~N열)
   income?: { rows: IncomeRow[]; majors: string[] } | null; // 자금현황 탭 [수입]
   transfers?: TransferRow[] | null; // 자금현황 탭 [토스 모임통장 이체]
   assets?: AssetInfo | null; // 자금현황 탭 [자금현황]
   events?: EventsInfo | null; // 경조사 탭
+}
+
+export interface Budget {
+  major: string;
+  minor: string; // 비어 있으면 대분류 전체
+  amount: number;
 }
 
 export interface Deduction {
@@ -105,11 +112,12 @@ export interface EventsInfo {
 
 export type TableKey = 'income' | 'transfer' | 'event' | 'parent';
 
-export type ListKind = 'category' | 'payer' | 'method' | 'deduction';
+export type ListKind = 'category' | 'payer' | 'method' | 'deduction' | 'budget';
 
 /** 앱설정 목록 바꾸기 */
 export interface SettingsChange {
-  op: 'add' | 'remove';
+  op: 'add' | 'remove' | 'replace';
+  items?: { major: string; minor?: string; amount: number }[]; // op 'replace' (예산 한 번에)
   kind: ListKind;
   major?: string;
   minor?: string;

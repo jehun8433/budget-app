@@ -11,6 +11,7 @@ import CategoryIcon from '../../ui/CategoryIcon';
 import { useLedger } from '../../state/ledger';
 import { breakdown, byRecent, emptyRows, filledRows, lastMonthSameDay, monthIncome, shortWon, sum } from '../../selectors';
 import { settle, settleReady } from '../../settlement';
+import { budgetStatus } from '../../budget';
 import { formatWon, shortDate } from '../../utils';
 import { colors, radius } from '../../theme';
 
@@ -54,6 +55,9 @@ export default function Home() {
   // 정산: 급여 기간이 끝났거나 진행 중인 가장 최근 달
   const settleMonth = data?.months.find((m) => settleReady(m.year, m.month) !== 'future');
   const settles = data && settleMonth && data.income ? data.payers.map((p) => settle(data, settleMonth.year, settleMonth.month, p)) : [];
+  const bs = data && (data.budgets ?? []).length ? budgetStatus(data, month) : null;
+  const bRatio = bs && bs.total ? bs.used / bs.total : 0;
+  const warn = bs ? bs.lines.filter((l) => l.over || l.pace === 'fast').slice(0, 2) : [];
   const assets = data?.assets;
   const goal = assets?.current && assets?.target ? Math.min(1, assets.current / assets.target) : null;
 
@@ -152,6 +156,45 @@ export default function Home() {
             )}
           </Pressy>
         </View>
+
+        {bs ? (
+          <Pressy onPress={() => router.push('/budget')} style={styles.card} scale={0.985}>
+            <View style={styles.cardHead}>
+              <Txt v="subhead" weight="700">
+                {month?.month}월 예산 {Math.round(bRatio * 100)}% 사용
+              </Txt>
+              <Txt v="label" color={colors.text3}>
+                자세히 ›
+              </Txt>
+            </View>
+            <View style={styles.track}>
+              <View style={[styles.fill, { width: `${Math.min(1, bRatio) * 100}%`, backgroundColor: bRatio > 1 ? colors.red : colors.primary }]} />
+            </View>
+            <Txt v="label" color={colors.text3} num style={{ marginTop: 8 }}>
+              {bs.total - bs.used >= 0 ? `${formatWon(bs.total - bs.used)} 남았어요` : `${formatWon(bs.used - bs.total)} 넘었어요`}
+            </Txt>
+            {warn.map((l) => (
+              <Txt key={l.budget.major + l.budget.minor} v="label" weight="600" color={l.over ? colors.red : colors.orange} style={{ marginTop: 6 }}>
+                {l.over ? '⚠️' : '🏃'} {l.budget.minor || l.budget.major} {l.over ? `예산을 ${shortWon(l.used - l.budget.amount)} 넘었어요` : '평소보다 빨리 쓰고 있어요'}
+              </Txt>
+            ))}
+          </Pressy>
+        ) : data?.managed ? (
+          <Pressy onPress={() => router.push('/budget')} style={[styles.card, styles.budgetCta]} scale={0.985}>
+            <Txt style={{ fontSize: 26 }}>🎯</Txt>
+            <View style={{ flex: 1 }}>
+              <Txt v="body" weight="700">
+                예산을 만들어 볼까요?
+              </Txt>
+              <Txt v="label" color={colors.text3}>
+                지난 3달 평균으로 바로 만들어 드려요
+              </Txt>
+            </View>
+            <Txt v="heading" color={colors.text4}>
+              ›
+            </Txt>
+          </Pressy>
+        ) : null}
 
         {settles.length > 0 && settleMonth && (
           <Card title={`${settleMonth.month}월 정산`} action="자세히" onAction={() => router.push('/settle')}>
@@ -275,6 +318,7 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   duo: { flexDirection: 'row', gap: 12 },
+  budgetCta: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   half: { flex: 1, padding: 18 },
   settleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bgGray, borderRadius: 12, padding: 14 },
   fillBtn: { backgroundColor: colors.primarySoft, paddingHorizontal: 12, height: 32, borderRadius: 16, justifyContent: 'center' },

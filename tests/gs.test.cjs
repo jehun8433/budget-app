@@ -238,6 +238,23 @@ test('자금현황 금액 고치기 (수식 칸은 거절)', () => {
   assert.equal(post({ pin: '1234', action: 'asset.set', row: 7, col: 9, value: 1, name: '청약' }).ok, false, '이름이 다르면 거절');
 });
 
+test('예산: 한 번에 만들기 · 고치기 · 빼기, 앱설정 L~N열에 저장', () => {
+  const st = ss.getSheetByName('앱설정');
+  st.set(1, 12, '옛날 안내 문구'); // 예전 버전 안내 문구 자리
+  let r = call({ action: 'settings', change: { op: 'replace', kind: 'budget', items: [{ major: '생활비', amount: 700000 }, { major: '공과금', amount: 200000 }, { major: '빈값', amount: 0 }] } });
+  assert.deepEqual(r.data.budgets.map((b) => `${b.major}|${b.minor}|${b.amount}`), ['생활비||700000', '공과금||200000']);
+  assert.equal(st.get(1, 12), '예산 대분류');
+  assert.equal(st.get(2, 12), '생활비');
+  assert.equal(st.get(2, 14), 700000);
+  r = call({ action: 'settings', change: { op: 'add', kind: 'budget', major: '생활비', minor: '외식/배달', amount: 200000 } });
+  r = call({ action: 'settings', change: { op: 'add', kind: 'budget', major: '생활비', amount: 650000 } });
+  assert.deepEqual(r.data.budgets.map((b) => `${b.major}|${b.minor}|${b.amount}`), ['생활비||650000', '공과금||200000', '생활비|외식/배달|200000']);
+  r = call({ action: 'settings', change: { op: 'remove', kind: 'budget', major: '공과금' } });
+  assert.equal(r.data.budgets.length, 2);
+  assert.ok(r.data.deductions.length > 0, '정산 차감 항목은 그대로');
+  assert.equal(post({ pin: '1234', action: 'settings', change: { op: 'add', kind: 'budget', major: '생활비', amount: 0 } }).ok, false);
+});
+
 test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {
   const before = net.calls;
   call({ action: 'data' });

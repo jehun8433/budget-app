@@ -120,6 +120,7 @@ function ledgerData(rows, limit, settings) {
       payers: settings.payers,
       methods: settings.methods,
       deductions: settings.deductions || [],
+      budgets: settings.budgets || [],
       managed: true, // 앱설정 탭에서 관리 중
     };
   }
@@ -370,6 +371,7 @@ function ledgerSettingsApply(st, op) {
     payers: st.payers.slice(),
     methods: st.methods.slice(),
     deductions: (st.deductions || []).slice(),
+    budgets: (st.budgets || []).slice(),
   };
   var find = function (m) {
     return next.categories.filter(function (c) {
@@ -400,6 +402,36 @@ function ledgerSettingsApply(st, op) {
       else next.categories = next.categories.filter(function (x) {
         return x.major !== major;
       });
+    }
+    return next;
+  }
+  if (op.kind === 'budget') {
+    var cur = (st.budgets || []).slice();
+    var keyOf = function (b) {
+      return b.major + '|' + (b.minor || '');
+    };
+    if (op.op === 'replace') {
+      next.budgets = (op.items || [])
+        .map(function (b) {
+          return { major: ledgerStr(b.major), minor: ledgerStr(b.minor), amount: ledgerNum(b.amount) };
+        })
+        .filter(function (b) {
+          return b.major && b.amount !== null && b.amount > 0;
+        });
+      return next;
+    }
+    if (!major) throw new Error('대분류를 골라 주세요');
+    var k = major + '|' + minor;
+    next.budgets = cur.filter(function (b) {
+      return keyOf(b) !== k;
+    });
+    if (op.op === 'add') {
+      var amt = ledgerNum(op.amount);
+      if (amt === null || amt <= 0) throw new Error('예산 금액을 적어 주세요');
+      var idx = cur.map(keyOf).indexOf(k);
+      var item = { major: major, minor: minor, amount: amt };
+      if (idx >= 0) next.budgets.splice(Math.min(idx, next.budgets.length), 0, item);
+      else next.budgets.push(item);
     }
     return next;
   }

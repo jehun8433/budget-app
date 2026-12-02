@@ -179,7 +179,7 @@ function settingsSheet_(ctx, rows) {
 }
 
 function readSettings_(sh, ctx) {
-  var st = { categories: [], payers: [], methods: [], deductions: [] };
+  var st = { categories: [], payers: [], methods: [], deductions: [], budgets: [] };
   // 정산 차감 항목(H~J열)이 아직 없으면 지출내역 탭의 [예상지출] 표에서 만들어 둠
   if (ctx && String(sh.getRange(1, 8).getValue()).trim() !== '사람') {
     sh.getRange(1, 8).setValue('사람'); // 표시를 먼저 해서 아래 읽기에서 다시 들어오지 않게
@@ -189,7 +189,7 @@ function readSettings_(sh, ctx) {
   }
   var last = sh.getLastRow();
   if (last < 2) return st;
-  var vals = sh.getRange(2, 1, last - 1, 10).getDisplayValues();
+  var vals = sh.getRange(2, 1, last - 1, 14).getDisplayValues();
   var index = {};
   vals.forEach(function (r) {
     var major = String(r[0]).trim();
@@ -210,6 +210,10 @@ function readSettings_(sh, ctx) {
     var dItem = String(r[8]).trim();
     var dAmount = ledgerNum(r[9]);
     if (dPerson && dItem && dAmount !== null) st.deductions.push({ person: dPerson, item: dItem, amount: dAmount });
+    var bMajor = String(r[11]).trim();
+    var bMinor = String(r[12]).trim();
+    var bAmount = ledgerNum(r[13]);
+    if (bMajor && bAmount !== null) st.budgets.push({ major: bMajor, minor: bMinor, amount: bAmount });
   });
   return st;
 }
@@ -223,7 +227,8 @@ function writeSettings_(sh, st) {
     });
   });
   var ded = st.deductions || [];
-  var n = Math.max(pairs.length, st.payers.length, st.methods.length, ded.length, 1);
+  var bud = st.budgets || [];
+  var n = Math.max(pairs.length, st.payers.length, st.methods.length, ded.length, bud.length, 1);
   var out = [];
   for (var i = 0; i < n; i++) {
     out.push([
@@ -237,18 +242,25 @@ function writeSettings_(sh, st) {
       ded[i] ? ded[i].person : '',
       ded[i] ? ded[i].item : '',
       ded[i] ? ded[i].amount : '',
+      '',
+      bud[i] ? bud[i].major : '',
+      bud[i] ? bud[i].minor : '',
+      bud[i] ? bud[i].amount : '',
     ]);
   }
   var maxRows = Math.max(sh.getMaxRows(), n + 1);
   if (sh.getMaxRows() < n + 1) sh.insertRowsAfter(sh.getMaxRows(), n + 1 - sh.getMaxRows());
-  sh.getRange(2, 1, maxRows - 1, 10).clearContent();
-  sh.getRange(1, 1, 1, 10).setValues([['대분류', '소분류', '', '결제자', '', '결제수단', '', '사람', '정산 차감 항목', '금액']]).setFontWeight('bold').setBackground('#EEF2FF');
-  [3, 5, 7].forEach(function (c) {
+  sh.getRange(2, 1, maxRows - 1, 14).clearContent();
+  sh.getRange(1, 1, 1, 14)
+    .setValues([['대분류', '소분류', '', '결제자', '', '결제수단', '', '사람', '정산 차감 항목', '금액', '', '예산 대분류', '예산 소분류', '월 예산']])
+    .setFontWeight('bold')
+    .setBackground('#EEF2FF');
+  [3, 5, 7, 11].forEach(function (c) {
     sh.getRange(1, c).setBackground(null);
   });
-  sh.getRange(2, 1, n, 10).setValues(out);
+  sh.getRange(2, 1, n, 14).setValues(out);
   sh.setFrozenRows(1);
-  sh.getRange(1, 12).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요. 정산 차감 항목 = 월말 정산 때 급여에서 빼는 용돈·저축').setFontColor('#8A94A3');
+  sh.getRange(1, 16).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요. 정산 차감 항목 = 월말 정산 때 급여에서 빼는 용돈·저축. 예산 소분류를 비우면 대분류 전체 예산이에요.').setFontColor('#8A94A3');
   sh.getRange(1, 8, 1, 1).setFontWeight('bold');
 }
 
