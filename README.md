@@ -1,42 +1,39 @@
-# 가계부 (iOS / Android)
+# 가계부 (구글시트 연동)
 
-Expo(React Native) + TypeScript로 만든 가계부 앱입니다. 데이터는 기기 안의 SQLite에 저장됩니다.
-
-## 기능
-- 수입/지출 기록 (금액, 카테고리, 날짜, 메모)
-- 월별 이동, 이번 달 수입·지출·잔액 요약
-- 날짜별 그룹 내역 + 일별 합계
-- 내역을 눌러 수정 / 삭제
-- 카테고리별 지출·수입 통계 (비율 막대)
+쓰고 있는 구글시트 가계부(`월 | 대분류 | 소분류 | 내용 | 금액 | 결제일자 | 결제자 | 결제수단`)에
+휴대폰으로 쉽게 입력하는 앱입니다. 같은 시트를 연결하면 여러 사람이 함께 쓸 수 있어요.
 
 ## 휴대폰에 설치 (무료, 개인용)
 https://jehun8433.github.io/budget-app/ 를 휴대폰에서 열고
 - 아이폰: 사파리 → 공유 버튼 → **홈 화면에 추가**
 - 안드로이드: 크롬 → 메뉴(⋮) → **홈 화면에 추가 / 앱 설치**
 
-`main`에 커밋이 올라가면 GitHub Actions가 자동으로 새 버전을 배포합니다.
-데이터는 그 기기 안에만 저장됩니다.
+처음 열면 나오는 안내대로 시트에 연결 코드(`sheet/Code.gs`)를 붙여넣고 배포 주소를 입력하면 됩니다.
+같이 쓰는 사람은 설정 → **같이 쓰는 사람 초대** 링크만 열면 바로 연결됩니다.
 
-## 개발용 실행
-```bash
-npm install
-npx expo start
-```
-휴대폰에 **Expo Go** 앱을 설치하고 터미널의 QR 코드를 스캔하면 바로 실행됩니다.
-(iOS 시뮬레이터는 Mac+Xcode, Android 에뮬레이터는 Android Studio 필요)
-
-## 스토어 배포용 빌드
-```bash
-npm install -g eas-cli
-eas build --platform all
-```
-`app.json`의 `ios.bundleIdentifier`, `android.package`(현재 `com.example.budgetapp`)를 본인 값으로 바꾸세요.
+## 시트에 들어가는 규칙
+- 맨 위(최신) 달 묶음에 들어갑니다. 새 달 첫 입력 때는 지난달 항목 구성을 복사해 새 달 줄을 자동으로 만듭니다.
+- 같은 소분류에 **금액이 빈 줄**이 있으면 그 줄을 채웁니다.
+- 같은 소분류·결제자·결제수단 줄이 이미 있으면 **합칩니다**: `자담치킨(22)+피자(25)`, 금액 합산.
+- 없으면 같은 소분류 바로 아래에 새 줄을 추가합니다.
+- 지출 표의 열(K~R)만 밀고 당기므로, 같은 행에 있는 다른 표는 건드리지 않습니다.
+- 색칠·서식은 그대로 둡니다.
 
 ## 구조
 ```
-App.tsx                         메인 화면(요약·내역·통계 탭)
-src/db.ts                       SQLite 저장소
-src/types.ts                    타입 & 카테고리 목록
-src/components/TransactionForm  입력/수정 모달
-src/components/StatsView        카테고리별 통계
+sheet/core.js        시트 규칙 로직 (Apps Script와 앱 체험 모드가 공유)
+sheet/main.js        Apps Script 연결부 (doGet/doPost)
+sheet/Code.gs        위 둘을 합친 붙여넣기용 파일 (npm run gs 로 생성)
+App.tsx              메인 화면 (내역 / 미입력 / 통계)
+src/components/      입력 폼, 연결 안내, 설정, 통계
+src/api.ts           시트 연결 / 체험 모드
 ```
+
+## 개발
+```bash
+npm install
+npm run gs          # sheet/Code.gs 다시 만들기
+npm run preview     # dist/ 에 웹앱 빌드 (SEED=1 이면 체험 모드로 시작)
+npx expo start      # 개발 서버
+```
+`main`에 푸시하면 GitHub Actions가 GitHub Pages로 배포합니다.

@@ -1,39 +1,56 @@
-export type TxType = 'expense' | 'income';
-
-export interface Transaction {
-  id: number;
-  type: TxType;
-  amount: number; // 원 단위 정수
-  category: string;
-  memo: string;
-  date: string; // YYYY-MM-DD
-  createdAt: number;
+export interface SheetRow {
+  row: number; // 시트의 행 번호
+  month: number | null;
+  major: string; // 대분류
+  minor: string; // 소분류
+  memo: string; // 내용
+  amount: number | null; // 금액 (비어 있으면 null)
+  date: string; // 결제일자 YYYY-MM-DD 또는 ''
+  payer: string; // 결제자
+  method: string; // 결제수단
 }
 
-export type NewTransaction = Omit<Transaction, 'id' | 'createdAt'>;
+export interface MonthBlock {
+  year: number;
+  month: number;
+  rows: SheetRow[];
+}
 
-export const CATEGORIES: Record<TxType, { name: string; emoji: string }[]> = {
-  expense: [
-    { name: '식비', emoji: '🍚' },
-    { name: '카페', emoji: '☕' },
-    { name: '교통', emoji: '🚌' },
-    { name: '쇼핑', emoji: '🛍️' },
-    { name: '주거', emoji: '🏠' },
-    { name: '통신', emoji: '📱' },
-    { name: '의료', emoji: '💊' },
-    { name: '문화', emoji: '🎬' },
-    { name: '교육', emoji: '📚' },
-    { name: '기타', emoji: '📦' },
-  ],
-  income: [
-    { name: '급여', emoji: '💼' },
-    { name: '용돈', emoji: '🎁' },
-    { name: '부수입', emoji: '💰' },
-    { name: '이자', emoji: '🏦' },
-    { name: '기타', emoji: '📦' },
-  ],
-};
+export interface LedgerData {
+  months: MonthBlock[]; // 최신 달이 앞
+  categories: { major: string; minors: string[] }[];
+  payers: string[];
+  methods: string[];
+}
 
-export function emojiFor(type: TxType, category: string): string {
-  return CATEGORIES[type].find((c) => c.name === category)?.emoji ?? '📦';
+export interface NewEntry {
+  date: string;
+  major: string;
+  minor: string;
+  memo: string;
+  amount: number;
+  payer: string;
+  method: string;
+}
+
+export interface RowExpect {
+  major: string;
+  minor: string;
+  memo: string;
+}
+
+export interface RowFields {
+  major?: string;
+  minor?: string;
+  memo?: string;
+  amount?: number | null;
+  date?: string;
+  payer?: string;
+  method?: string;
+}
+
+export interface SaveResult {
+  row: number;
+  action: 'fill' | 'merge' | 'insert' | 'update' | 'delete';
+  newMonth: boolean;
 }

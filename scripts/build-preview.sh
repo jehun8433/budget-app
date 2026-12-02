@@ -3,6 +3,7 @@
 #   SEED=1 bash scripts/build-preview.sh  → 예시 내역이 들어간 미리보기용 빌드
 set -e
 cd "$(dirname "$0")/.."
+node scripts/build-gs.cjs
 rm -rf dist
 EXPO_OFFLINE=1 EXPO_PUBLIC_SEED="${SEED:-0}" npx expo export --platform web --clear
 mv dist/_expo/static/js/web/index-*.js dist/app.js
