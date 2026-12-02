@@ -9,8 +9,10 @@ import Chips from '../../ui/Chips';
 import Button from '../../ui/Button';
 import Txt from '../../ui/Txt';
 import ScriptGuide from '../../components/ScriptGuide';
+import InstallSheet from '../../components/InstallSheet';
+import { installEnv, promptInstall, type InstallEnv } from '../../install';
 import { useLedger } from '../../state/ledger';
-import { inviteLink } from '../../config';
+import { APP_URL, inviteLink } from '../../config';
 import { colors, radius } from '../../theme';
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -24,11 +26,22 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | null;
+type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | null;
 
 export default function Settings() {
   const L = useLedger();
   const [sheet, setSheet] = useState<SheetKind>(null);
+  const [env, setEnv] = useState<InstallEnv>(() => installEnv());
+
+  const install = async () => {
+    if (env === 'android-prompt') {
+      const ok = await promptInstall().catch(() => false);
+      if (ok) L.showToast('홈 화면에 설치했어요 🎉');
+      setEnv(installEnv());
+      return;
+    }
+    setSheet('install');
+  };
   const isSheet = L.config.mode === 'sheet';
   const link = isSheet ? inviteLink(L.config.url) : '';
 
@@ -47,6 +60,22 @@ export default function Settings() {
         <Txt v="title" style={{ paddingHorizontal: 20, marginBottom: 8 }}>
           설정
         </Txt>
+
+        {env !== 'native' && (
+          <Group title="앱">
+            {env === 'installed' ? (
+              <ListRow title="홈 화면 앱" sub="홈 화면 아이콘으로 실행 중이에요" rightText="설치됨 ✓" rightColor={colors.green} />
+            ) : (
+              <ListRow
+                title="홈 화면에 앱 추가"
+                sub={env === 'android-prompt' ? '눌러서 바로 설치해요' : env === 'inapp' ? '지금 브라우저에서는 추가할 수 없어요' : '앱처럼 아이콘으로 열 수 있어요'}
+                rightText={env === 'android-prompt' ? '설치' : '방법 보기'}
+                rightColor={colors.primary}
+                onPress={install}
+              />
+            )}
+          </Group>
+        )}
 
         <Group title="나">
           <ListRow title="이 휴대폰 사용자" sub="입력할 때 결제자로 먼저 골라져요" rightText={L.config.me || '선택 안 함'} rightColor={colors.text3} chevron onPress={() => setSheet('me')} />
@@ -84,6 +113,8 @@ export default function Settings() {
           가계부 · 구글시트 연동
         </Txt>
       </ScrollView>
+
+      <InstallSheet env={env} visible={sheet === 'install'} copyUrl={link || APP_URL} onClose={() => setSheet(null)} onCopied={() => L.showToast('주소를 복사했어요. 사파리나 크롬에 붙여넣어 주세요')} />
 
       <Sheet visible={sheet === 'me'} onClose={() => setSheet(null)} title="이 휴대폰은 누가 쓰나요?">
         <Chips
