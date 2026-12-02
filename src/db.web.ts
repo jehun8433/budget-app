@@ -21,6 +21,7 @@ function save(list: Transaction[]) {
 
 // 미리보기를 처음 열면 예시 내역을 채워서 화면을 바로 확인할 수 있게 함
 function seed() {
+  if (process.env.EXPO_PUBLIC_SEED !== '1') return;
   try {
     if (localStorage.getItem(KEY + '-seeded')) return;
     localStorage.setItem(KEY + '-seeded', '1');

@@ -9,7 +9,15 @@ Expo(React Native) + TypeScript로 만든 가계부 앱입니다. 데이터는 �
 - 내역을 눌러 수정 / 삭제
 - 카테고리별 지출·수입 통계 (비율 막대)
 
-## 실행
+## 휴대폰에 설치 (무료, 개인용)
+https://jehun8433.github.io/budget-app/ 를 휴대폰에서 열고
+- 아이폰: 사파리 → 공유 버튼 → **홈 화면에 추가**
+- 안드로이드: 크롬 → 메뉴(⋮) → **홈 화면에 추가 / 앱 설치**
+
+`main`에 커밋이 올라가면 GitHub Actions가 자동으로 새 버전을 배포합니다.
+데이터는 그 기기 안에만 저장됩니다.
+
+## 개발용 실행
 ```bash
 npm install
 npx expo start
