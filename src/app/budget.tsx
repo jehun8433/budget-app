@@ -11,7 +11,7 @@ import Field from '../ui/Field';
 import CategoryIcon from '../ui/CategoryIcon';
 import MonthSwitcher from '../components/MonthSwitcher';
 import { useLedger } from '../state/ledger';
-import { budgetStatus, suggestBudgets, type BudgetLine } from '../budget';
+import { budgetStatus, suggestBudgets, suggestionLabel, type BudgetLine } from '../budget';
 import { shortWon } from '../selectors';
 import type { Budget } from '../types';
 import { formatWon } from '../utils';
@@ -70,6 +70,120 @@ function LineRow({ l, dayRatio, child, onPress }: { l: BudgetLine; dayRatio: num
 }
 
 type EditState = { mode: 'edit'; budget: Budget } | { mode: 'add' } | null;
+
+/** 최근 3달 평균으로 다시 맞추기: 지금 예산과 평균을 비교해서 고른 분류만 바꿈 (소분류 예산은 그대로) */
+function RebaseBody({ onClose }: { onClose: () => void }) {
+  const L = useLedger();
+  const data = L.data!;
+  const current = data.budgets ?? [];
+  const sug = suggestBudgets(data);
+  const sugOf = new Map(sug.map((b) => [b.major, b.amount]));
+  const majors = current.filter((b) => !b.minor);
+  // 바뀌는 분류 / 새로 생긴 분류 / 평균이 없는 분류
+  const changed = majors.filter((b) => sugOf.has(b.major) && sugOf.get(b.major) !== b.amount);
+  const same = majors.filter((b) => sugOf.get(b.major) === b.amount);
+  const none = majors.filter((b) => !sugOf.has(b.major));
+  const added = sug.filter((b) => !majors.some((m) => m.major === b.major));
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(changed.map((b) => b.major)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const toggle = (m: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(m)) n.delete(m);
+      else n.add(m);
+      return n;
+    });
+
+  const apply = async () => {
+    setBusy(true);
+    setError('');
+    const items = [
+      ...current.map((b) => (!b.minor && picked.has(b.major) ? { ...b, amount: sugOf.get(b.major)! } : b)),
+      ...added.filter((b) => picked.has(b.major)),
+    ];
+    try {
+      await L.changeSettings({ op: 'replace', kind: 'budget', items });
+      L.showToast(`예산 ${picked.size}개를 최근 3달 평균으로 바꿨어요`);
+      onClose();
+    } catch (e: any) {
+      setError(e?.message || '저장하지 못했어요');
+      setBusy(false);
+    }
+  };
+
+  const row = (major: string, from: number | null, to: number | null, check: boolean) => (
+    <Pressy key={major} onPress={check ? () => toggle(major) : undefined} disabled={!check} style={styles.rebaseRow} scale={0.99}>
+      {check ? (
+        <View style={[styles.box, picked.has(major) && styles.boxOn]}>
+          {picked.has(major) && (
+            <Txt v="caption" weight="700" color="#fff">
+              ✓
+            </Txt>
+          )}
+        </View>
+      ) : (
+        <View style={{ width: 22 }} />
+      )}
+      <CategoryIcon major={major} size={30} />
+      <Txt v="body" weight="600" style={{ flex: 1 }}>
+        {major}
+      </Txt>
+      <Txt v="label" num color={colors.text3}>
+        {from === null ? '없음' : shortWon(from)}
+      </Txt>
+      <Txt v="label" color={colors.text4}>
+        →
+      </Txt>
+      <Txt v="label" weight="700" num color={to === null ? colors.text3 : to > (from ?? 0) ? colors.red : colors.primary} style={{ minWidth: 44, textAlign: 'right' }}>
+        {to === null ? '그대로' : shortWon(to)}
+      </Txt>
+    </Pressy>
+  );
+
+  return (
+    <View style={{ gap: 6 }}>
+      <Txt v="label" color={colors.text3} style={{ marginBottom: 6 }}>
+        {suggestionLabel(data)} 동안 쓴 돈의 평균이에요 (만원 단위 올림). 직접 정한 소분류 예산은 그대로 둬요.
+      </Txt>
+      <ScrollView style={{ maxHeight: 380 }}>
+        {changed.map((b) => (
+          row(b.major, b.amount, sugOf.get(b.major)!, true)
+        ))}
+        {added.length > 0 && (
+          <Txt v="caption" weight="700" color={colors.text3} style={styles.groupLabel}>
+            예산에 없던 분류
+          </Txt>
+        )}
+        {added.map((b) => (
+          row(b.major, null, b.amount, true)
+        ))}
+        {same.length + none.length > 0 && (
+          <Txt v="caption" weight="700" color={colors.text3} style={styles.groupLabel}>
+            바뀌지 않는 분류
+          </Txt>
+        )}
+        {same.map((b) => (
+          row(b.major, b.amount, b.amount, false)
+        ))}
+        {none.map((b) => (
+          row(b.major, b.amount, null, false)
+        ))}
+      </ScrollView>
+      {!changed.length && !added.length && (
+        <Txt v="label" color={colors.text3}>
+          지금 예산이 최근 3달 평균과 같아요.
+        </Txt>
+      )}
+      {!!error && (
+        <Txt v="label" color={colors.red}>
+          {error}
+        </Txt>
+      )}
+      <Button title={picked.size ? `${picked.size}개 바꾸기` : '고른 분류가 없어요'} onPress={apply} loading={busy} disabled={!picked.size} style={{ marginTop: 8 }} />
+    </View>
+  );
+}
 
 function EditBody({ state, onClose }: { state: Exclude<EditState, null>; onClose: () => void }) {
   const L = useLedger();
@@ -152,6 +266,7 @@ export default function BudgetScreen() {
   const data = L.data;
   const [edit, setEdit] = useState<EditState>(null);
   const [creating, setCreating] = useState(false);
+  const [rebase, setRebase] = useState(false);
   if (!data) return null;
 
   const st = budgetStatus(data, L.month);
@@ -310,10 +425,17 @@ export default function BudgetScreen() {
                 </View>
               </View>
             )}
-            <Button title="예산 추가" kind="secondary" onPress={() => setEdit({ mode: 'add' })} />
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              <Button title="예산 추가" kind="secondary" onPress={() => setEdit({ mode: 'add' })} style={{ flex: 1 }} />
+              <Button title="최근 3달로 다시 맞추기" kind="secondary" onPress={() => setRebase(true)} style={{ flex: 1.4 }} />
+            </View>
           </>
         )}
       </ScrollView>
+
+      <Sheet visible={rebase} onClose={() => setRebase(false)} title="최근 3달 평균으로 다시 맞출까요?">
+        {rebase && <RebaseBody onClose={() => setRebase(false)} />}
+      </Sheet>
 
       <Sheet
         visible={!!edit}
@@ -337,5 +459,9 @@ const styles = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 8, marginHorizontal: -8, borderRadius: 12 },
   child: { paddingLeft: 52, paddingVertical: 8 },
   suggest: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  rebaseRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: colors.text4, alignItems: 'center', justifyContent: 'center' },
+  boxOn: { backgroundColor: colors.primary, borderColor: colors.primary },
+  groupLabel: { marginTop: 14, marginBottom: 2 },
   daily: { marginTop: 14, backgroundColor: colors.primarySoft, borderRadius: radius.md, padding: 12 },
 });

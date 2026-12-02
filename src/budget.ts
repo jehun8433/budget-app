@@ -24,6 +24,15 @@ export interface BudgetStatus {
   daysLeft: number | null;
 }
 
+/** 예산 제안에 쓰는 달 이름: '9~11월' */
+export function suggestionLabel(data: LedgerData, today = new Date()): string {
+  const ms = pastMonths(data, today);
+  if (!ms.length) return '';
+  const a = ms[ms.length - 1];
+  const b = ms[0];
+  return ms.length === 1 ? `${b.month}월` : `${a.month}~${b.month}월 (${ms.length}달)`;
+}
+
 /** 지난 3달(이번 달 제외) */
 function pastMonths(data: LedgerData, today: Date): MonthBlock[] {
   const now = today.getFullYear() * 12 + today.getMonth() + 1;
