@@ -22,7 +22,9 @@ export function sheetBackend(url: string): Backend {
     try {
       return await fetch(input, init);
     } catch {
-      throw new Error('시트에 연결하지 못했어요. 인터넷 연결과 시트 주소를 확인해 주세요.');
+      throw new Error(
+        "시트에 연결하지 못했어요. Apps Script [배포 관리]에서 액세스 권한이 '모든 사용자'인지 확인해 주세요. (그래도 안 되면 인터넷 연결과 주소를 확인해 주세요)",
+      );
     }
   }
   async function parse(res: Response) {
