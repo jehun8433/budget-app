@@ -10,18 +10,68 @@ function makeSheet() {
   sh.set(1, K + 1, '[지출]');
   ['월', '대분류', '소분류', '내용', '금액', '결제일자', '결제자', '결제수단'].forEach((h, i) => sh.set(2, K + i, h));
   const rows = [
-    [12, '공과금', '관리비', '관리비+전기+수도', '', '', '제훈', '국민(LG)'],
+    [12, '공과금', '관리비', '관리비+전기+수도', '', '', '민준', '국민(LG)'],
     [12, '생활비', '식비', '식비', '', '', '-', '경기화폐'],
-    [12, '생활비', '외식/배달', '자담치킨(22)', 22000, d('2026-12-01'), '신록', '국민'],
-    [12, '통신비', '핸드폰', '11월(신록)', '', '', '제훈', '경남'],
-    [11, '공과금', '관리비', '관리비+전기+수도', 144460, d('2026-11-25'), '제훈', '국민(LG)'],
-    [11, '생활비', '외식/배달', '피자(25)', 25000, d('2026-11-20'), '신록', '국민'],
-    [11, '통신비', '핸드폰', '10월(신록)', 71480, d('2026-11-25'), '제훈', '경남'],
+    [12, '생활비', '외식/배달', '자담치킨(22)', 22000, d('2026-12-01'), '서연', '국민'],
+    [12, '통신비', '핸드폰', '11월(서연)', '', '', '민준', '경남'],
+    [11, '공과금', '관리비', '관리비+전기+수도', 144460, d('2026-11-25'), '민준', '국민(LG)'],
+    [11, '생활비', '외식/배달', '피자(25)', 25000, d('2026-11-20'), '서연', '국민'],
+    [11, '통신비', '핸드폰', '10월(서연)', 71480, d('2026-11-25'), '민준', '경남'],
   ];
   rows.forEach((r, i) => r.forEach((v, j) => sh.set(3 + i, K + j, v)));
   // 왼쪽 다른 표
   ['[수입]', '월', '금액'].forEach((v, i) => sh.set(2, 1 + i, v));
   [['급여', 12, 3200000], ['급여', 11, 3200000], ['이자', 11, 1200]].forEach((r, i) => r.forEach((v, j) => sh.set(3 + i, 1 + j, v)));
+  // [예상지출] 표 (T열부터, 병합 칸은 맨 위 칸에만 값)
+  const T = 20;
+  const plan = [
+    ['[예상지출]'],
+    ['구분', '결제자', '은행', '대분류', '소분류', '금액'],
+    ['지출', '공동', '각자 통장', '용돈+교통비', '서연', 300000],
+    ['', '', '', '', '민준', 400000],
+    ['', '민준', '은행', '대출', '이자', 1000000],
+    ['월지출'],
+    ['저축', '공동', '토스', '저축', '비상금', 500000],
+    ['', '서연', '은행A', '적금', '청년적금', 600000],
+    ['', '', '은행B', '청약', '-', 20000],
+    ['', '민준', '증권', '주식', '해외주식', 200000],
+    ['월저축'],
+  ];
+  plan.forEach((r, i) => r.forEach((v, j) => v !== '' && sh.set(15 + i, T + j, v)));
+  return sh;
+}
+
+function makeAssetSheet() {
+  const sh = new Sheet('자금현황');
+  const G = 7;
+  const put = (r, c, v, f) => { sh.set(r, c, v); if (f) sh.formulas[`${r},${c}`] = f; };
+  put(1, G, '[자금현황]');
+  put(2, G, '**총자금**'); put(2, G + 2, '현재'); put(2, G + 3, '연말목표');
+  put(3, G + 2, 60000000, '=sum(H6:I9)'); put(3, G + 3, 80000000);
+  put(5, G + 1, '민준'); put(5, G + 2, '서연'); put(5, G + 3, '은행');
+  put(6, G, '공동저축'); put(6, G + 1, 10000000, '=sum(W:W)'); put(6, G + 3, '토스');
+  put(7, G, '주식'); put(7, G + 1, 20000000, '=15000000+5000000'); put(7, G + 2, 25000000); put(7, G + 3, '증권');
+  put(8, G, '청약'); put(8, G + 1, '-'); put(8, G + 2, 5000000); put(8, G + 3, '은행');
+  put(9, G, '*분기별 업데이트');
+  put(11, G, '**총대출**'); put(11, G + 2, 300000000, '=sum(I12:I12)');
+  put(12, G, '주담대'); put(12, G + 1, '3억원, 4%'); put(12, G + 2, 300000000);
+  // [수입] M~S, [토스 모임통장 이체] U~Y
+  ['월', '대분류', '소분류', '내용', '금액', '일자', '비고'].forEach((h, i) => put(2, 13 + i, h));
+  [[11, '급여', '민준', '10월 급여', 3000000, d('2026-11-25'), ''], [11, '급여', '서연', '10월 급여', 2800000, d('2026-11-10'), '']].forEach((r, i) => r.forEach((v, j) => put(3 + i, 13 + j, v)));
+  ['월', '이체자', '이체금액', '이체일자', '비고'].forEach((h, i) => put(2, 21 + i, h));
+  put(3, 21, 11); put(3, 22, '민준'); put(3, 23, 500000, '=Q3-500000'); put(3, 24, d('2026-11-26')); put(3, 25, '정산');
+  return sh;
+}
+
+function makeEventSheet() {
+  const sh = new Sheet('경조사');
+  ['구분', '관계', '성함', '대분류', '소분류', '금액', '일자', 'Remark'].forEach((h, i) => sh.set(3, 1 + i, h));
+  ['수입', '친구', '홍길동', '집들이', '선물', 100000, d('2026-06-06'), '선물'].forEach((v, i) => sh.set(4, 1 + i, v));
+  ['구분', '성함', '대분류', '소분류', '금액', '일자', 'Remark'].forEach((h, i) => sh.set(3, 10 + i, h));
+  ['지출', '부모님', '용돈', '추석', -300000, d('2026-09-25'), '현금'].forEach((v, i) => sh.set(4, 10 + i, v));
+  sh.set(2, 18, '[양가 부모님 용돈 기준]'); sh.set(2, 19, '민준'); sh.set(2, 20, '서연');
+  sh.set(3, 18, '설'); sh.set(3, 19, 300000); sh.set(3, 20, 300000);
+  sh.set(4, 18, '총'); sh.set(4, 19, 600000);
   return sh;
 }
 const leftTable = (sh) => [3, 4, 5].map((r) => [sh.get(r, 1), sh.get(r, 2), sh.get(r, 3)].join('|'));
@@ -32,7 +82,9 @@ const test = (name, fn) => { fn(); pass++; console.log('✓', name); };
 
 const sh = makeSheet();
 const left0 = leftTable(sh);
-const { ss, post, props, net, clearCache } = loadScript([sh], { PIN: '1234' });
+const assetSh = makeAssetSheet();
+const eventSh = makeEventSheet();
+const { ss, post, props, net, clearCache } = loadScript([sh, assetSh, eventSh], { PIN: '1234' });
 const call = (b) => { const r = post({ pin: '1234', ...b }); if (!r.ok) throw new Error(r.error); return r; };
 
 test('PIN 없으면 거절', () => assert.equal(post({ action: 'data' }).code, 'PIN_REQUIRED'));
@@ -44,21 +96,21 @@ test('처음 불러오면 앱설정 탭을 기존 내역에서 만든다', () =>
   assert.deepEqual(st.column(1).slice(0, 1), ['대분류']);
   assert.deepEqual(r.data.categories.map((c) => c.major), ['공과금', '생활비', '통신비']);
   assert.deepEqual(r.data.categories[1].minors, ['식비', '외식/배달']);
-  assert.deepEqual(r.data.payers, ['제훈', '신록']);
+  assert.deepEqual(r.data.payers, ['민준', '서연']);
   assert.ok(r.data.methods.includes('경기화폐'));
   assert.equal(r.data.managed, true);
   assert.deepEqual(r.data.months.map((m) => `${m.year}-${m.month}`), ['2026-12', '2026-11']);
 });
 
 test('빈칸 채우기: 숫자·날짜로 들어간다', () => {
-  const r = call({ action: 'add', entry: { date: '2026-12-02', major: '공과금', minor: '관리비', memo: '', amount: 151200, payer: '제훈', method: '국민(LG)' } });
+  const r = call({ action: 'add', entry: { date: '2026-12-02', major: '공과금', minor: '관리비', memo: '', amount: 151200, payer: '민준', method: '국민(LG)' } });
   assert.equal(r.result.action, 'fill');
   assert.equal(sh.get(r.result.row, K + 4), 151200);
   assert.ok(sh.get(r.result.row, K + 5) instanceof Date);
 });
 
 test('같은 결제자·수단이면 합치기', () => {
-  const r = call({ action: 'add', entry: { date: '2026-12-02', major: '생활비', minor: '외식/배달', memo: '피자', amount: 25000, payer: '신록', method: '국민' } });
+  const r = call({ action: 'add', entry: { date: '2026-12-02', major: '생활비', minor: '외식/배달', memo: '피자', amount: 25000, payer: '서연', method: '국민' } });
   assert.equal(r.result.action, 'merge');
   assert.equal(sh.get(r.result.row, K + 3), '자담치킨(22)+피자(25)');
   assert.equal(sh.get(r.result.row, K + 4), 47000);
@@ -66,7 +118,7 @@ test('같은 결제자·수단이면 합치기', () => {
 
 test('처음 쓰는 대분류는 가나다 자리에 새 줄 (세금 → 생활비와 통신비 사이)', () => {
   call({ action: 'settings', change: { op: 'add', kind: 'category', major: '세금', minor: '재산세' } });
-  const r = call({ action: 'add', entry: { date: '2026-12-03', major: '세금', minor: '재산세', memo: '', amount: 300000, payer: '제훈', method: '경남' } });
+  const r = call({ action: 'add', entry: { date: '2026-12-03', major: '세금', minor: '재산세', memo: '', amount: 300000, payer: '민준', method: '경남' } });
   assert.equal(r.result.action, 'insert');
   assert.equal(sh.get(r.result.row - 1, K + 1), '생활비');
   assert.equal(sh.get(r.result.row + 1, K + 1), '통신비');
@@ -76,13 +128,13 @@ test('처음 쓰는 대분류는 가나다 자리에 새 줄 (세금 → 생활�
 test('맨 앞 대분류도 그 달 맨 위에 들어간다 (가스 < 공과금)', () => {
   call({ action: 'settings', change: { op: 'add', kind: 'category', major: '가스', minor: '충전' } });
   const top = 3;
-  const r = call({ action: 'add', entry: { date: '2026-12-03', major: '가스', minor: '충전', memo: '', amount: 1000, payer: '제훈', method: '경남' } });
+  const r = call({ action: 'add', entry: { date: '2026-12-03', major: '가스', minor: '충전', memo: '', amount: 1000, payer: '민준', method: '경남' } });
   assert.equal(r.result.row, top);
   assert.equal(sh.get(top + 1, K + 1), '공과금');
 });
 
 test('새 달은 맨 위에 생기고 지난달 항목 구성을 복사한다', () => {
-  const r = call({ action: 'add', entry: { date: '2027-01-05', major: '생활비', minor: '외식/배달', memo: '짜장면', amount: 16000, payer: '신록', method: '국민' } });
+  const r = call({ action: 'add', entry: { date: '2027-01-05', major: '생활비', minor: '외식/배달', memo: '짜장면', amount: 16000, payer: '서연', method: '국민' } });
   assert.equal(r.result.newMonth, true);
   assert.equal(sh.get(3, K), 1);
   assert.deepEqual(r.data.months.slice(0, 2).map((m) => `${m.year}-${m.month}`), ['2027-1', '2026-12']);
@@ -118,6 +170,72 @@ test('앱설정 탭을 손으로 고치면 그대로 읽는다', () => {
   st.set(st.getLastRow(), 2, '예방접종');
   const r = call({ action: 'data' });
   assert.ok(r.data.categories.find((c) => c.major === '의료비')?.minors.includes('예방접종'));
+});
+
+test('정산 차감 항목을 [예상지출] 표에서 뽑아 앱설정에 저장', () => {
+  const r = call({ action: 'data' });
+  const ded = r.data.deductions.map((x) => `${x.person}:${x.item}:${x.amount}`);
+  assert.deepEqual(ded, ['서연:용돈:300000', '민준:용돈:400000', '서연:적금(청년적금):600000', '서연:청약:20000', '민준:주식(해외주식):200000']);
+  assert.equal(ss.getSheetByName('앱설정').get(1, 8), '사람');
+});
+
+test('정산 차감 항목 추가/삭제', () => {
+  let r = call({ action: 'settings', change: { op: 'add', kind: 'deduction', person: '민준', name: '개인연금', amount: 100000 } });
+  assert.ok(r.data.deductions.some((x) => x.item === '개인연금' && x.amount === 100000));
+  r = call({ action: 'settings', change: { op: 'remove', kind: 'deduction', person: '민준', name: '개인연금' } });
+  assert.ok(!r.data.deductions.some((x) => x.item === '개인연금'));
+  assert.ok(r.data.categories.length > 0, '분류 목록은 그대로');
+});
+
+test('수입·이체·자금현황·경조사를 읽는다', () => {
+  const r = call({ action: 'data' });
+  assert.equal(r.data.income.rows.length, 2);
+  assert.deepEqual(r.data.income.majors, ['급여']);
+  assert.equal(r.data.transfers[0].amount, 500000);
+  const a = r.data.assets;
+  assert.deepEqual(a.people, ['민준', '서연']);
+  assert.equal(a.current, 60000000);
+  assert.equal(a.target, 80000000);
+  assert.deepEqual(a.items.map((i) => i.name), ['공동저축', '주식', '청약']);
+  assert.equal(a.items[0].values[0].editable, false, '=sum(W:W)는 수정 불가');
+  assert.equal(a.items[1].values[0].editable, true, '=15000000+5000000은 수정 가능');
+  assert.equal(a.loans[0].rate, 4);
+  assert.equal(r.data.events.events[0].name, '홍길동');
+  assert.equal(r.data.events.parents[0].amount, -300000);
+  assert.equal(r.data.events.budget.rows[0].label, '설');
+});
+
+test('수입 추가는 표 맨 아래에, 다른 표는 그대로', () => {
+  const r = call({ action: 'table.add', table: 'income', record: { month: 12, major: '급여', person: '서연', memo: '11월 급여', amount: 2900000, date: '2026-12-10', note: '' } });
+  assert.equal(r.result.row, 5);
+  assert.equal(assetSh.get(5, 17), 2900000);
+  assert.ok(assetSh.get(5, 18) instanceof Date);
+  assert.equal(assetSh.get(3, 23), 500000, '옆 이체 표 그대로');
+  assert.equal(r.data.income.rows.length, 3);
+});
+
+test('수입 수정·삭제 (이체 표는 안 움직임)', () => {
+  let r = call({ action: 'table.update', table: 'income', row: 5, expect: { amount: 2900000, memo: '11월 급여' }, record: { amount: 2950000 } });
+  assert.equal(assetSh.get(5, 17), 2950000);
+  r = call({ action: 'table.delete', table: 'income', row: 3, expect: { amount: 3000000 } });
+  assert.equal(r.data.income.rows.length, 2);
+  assert.equal(assetSh.get(3, 22), '민준', '이체 표 첫 줄 그대로');
+  assert.equal(post({ pin: '1234', action: 'table.delete', table: 'income', row: 3, expect: { amount: 1 } }).ok, false, '내용이 다르면 거절');
+});
+
+test('토스 이체 기록, 경조사 추가', () => {
+  let r = call({ action: 'table.add', table: 'transfer', record: { month: 12, who: '서연', amount: 1200000, date: '2026-12-14', note: '11월 정산' } });
+  assert.equal(r.data.transfers.length, 2);
+  r = call({ action: 'table.add', table: 'event', record: { kind: '지출', relation: '친구', name: '김철수', major: '결혼식', minor: '축의금', amount: -100000, date: '2026-12-20', remark: '계좌이체' } });
+  assert.equal(r.data.events.events.length, 2);
+  assert.equal(eventSh.get(4, 10), '지출', '부모님 표 그대로');
+});
+
+test('자금현황 금액 고치기 (수식 칸은 거절)', () => {
+  let r = call({ action: 'asset.set', row: 7, col: 9, value: 27000000, name: '주식' });
+  assert.equal(assetSh.get(7, 9), 27000000);
+  assert.equal(post({ pin: '1234', action: 'asset.set', row: 6, col: 8, value: 1, name: '공동저축' }).ok, false);
+  assert.equal(post({ pin: '1234', action: 'asset.set', row: 7, col: 9, value: 1, name: '청약' }).ok, false, '이름이 다르면 거절');
 });
 
 test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {

@@ -11,8 +11,8 @@ import { colors } from '../../theme';
 const TABS: Record<string, { label: string; icon: keyof typeof Ionicons.glyphMap; iconOn: keyof typeof Ionicons.glyphMap }> = {
   index: { label: '홈', icon: 'home-outline', iconOn: 'home' },
   history: { label: '내역', icon: 'receipt-outline', iconOn: 'receipt' },
-  stats: { label: '통계', icon: 'pie-chart-outline', iconOn: 'pie-chart' },
-  settings: { label: '설정', icon: 'settings-outline', iconOn: 'settings' },
+  assets: { label: '자산', icon: 'wallet-outline', iconOn: 'wallet' },
+  more: { label: '전체', icon: 'grid-outline', iconOn: 'grid' },
 };
 
 type BottomTabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
@@ -51,8 +51,8 @@ export default function TabsLayout() {
     <Tabs screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.bg } }} tabBar={(p) => <TabBar {...p} />}>
       <Tabs.Screen name="index" />
       <Tabs.Screen name="history" />
-      <Tabs.Screen name="stats" />
-      <Tabs.Screen name="settings" />
+      <Tabs.Screen name="assets" />
+      <Tabs.Screen name="more" />
     </Tabs>
   );
 }

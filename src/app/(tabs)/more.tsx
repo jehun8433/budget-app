@@ -28,7 +28,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | null;
 
-export default function Settings() {
+export default function More() {
   const L = useLedger();
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [env, setEnv] = useState<InstallEnv>(() => installEnv());
@@ -58,8 +58,14 @@ export default function Settings() {
     <SafeAreaView style={styles.page} edges={['top']}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <Txt v="title" style={{ paddingHorizontal: 20, marginBottom: 8 }}>
-          설정
+          전체
         </Txt>
+
+        <Group title="가계 관리">
+          <ListRow left={<Txt style={{ fontSize: 22 }}>🧮</Txt>} title="월말 정산" sub="급여 − 공동지출 − 용돈·저축 = 토스 이체" chevron onPress={() => router.push('/settle')} />
+          <ListRow left={<Txt style={{ fontSize: 22 }}>💐</Txt>} title="경조사" sub="주고받은 축의금·선물, 부모님 용돈" chevron onPress={() => router.push('/events')} />
+          <ListRow left={<Txt style={{ fontSize: 22 }}>📊</Txt>} title="통계" sub="월별 추이 · 분류별 지출" chevron onPress={() => router.push('/stats')} />
+        </Group>
 
         {env !== 'native' && (
           <Group title="앱">

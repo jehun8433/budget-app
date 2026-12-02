@@ -25,9 +25,87 @@ export interface LedgerData {
   autoUpdate?: boolean; // 시트 코드가 자동 업데이트(불러오기)판인지
   logicVersion?: number;
   sheetName?: string; // 지출 표가 있는 탭 이름
+  deductions?: Deduction[]; // 월말 정산 때 사람별로 빼는 용돈·저축
+  income?: { rows: IncomeRow[]; majors: string[] } | null; // 자금현황 탭 [수입]
+  transfers?: TransferRow[] | null; // 자금현황 탭 [토스 모임통장 이체]
+  assets?: AssetInfo | null; // 자금현황 탭 [자금현황]
+  events?: EventsInfo | null; // 경조사 탭
 }
 
-export type ListKind = 'category' | 'payer' | 'method';
+export interface Deduction {
+  person: string;
+  item: string;
+  amount: number;
+}
+
+export interface IncomeRow {
+  row: number;
+  month: number | null;
+  major: string; // 급여, 상여금, 상품권 …
+  person: string; // 받은 사람 (시트의 소분류)
+  memo: string;
+  amount: number | null;
+  date: string;
+  note: string;
+}
+
+export interface TransferRow {
+  row: number;
+  month: number | null;
+  who: string;
+  amount: number | null;
+  date: string;
+  note: string;
+}
+
+export interface AssetCell {
+  col: number;
+  value: number | null;
+  text: string;
+  editable: boolean; // 수식으로 계산되는 칸이면 false
+}
+
+export interface AssetItem {
+  row: number;
+  name: string;
+  place: string;
+  values: AssetCell[]; // 사람 순서대로 2칸
+}
+
+export interface AssetInfo {
+  people: string[];
+  current: number | null;
+  target: number | null;
+  targetLabel: string;
+  items: AssetItem[];
+  loans: { row: number; name: string; desc: string; amount: number | null; rate: number | null }[];
+  loanTotal: number | null;
+}
+
+export interface EventRow {
+  row: number;
+  kind: string; // 수입 / 지출
+  relation?: string;
+  name: string;
+  major: string;
+  minor: string;
+  amount: number | null; // 받으면 +, 내면 -
+  date: string;
+  remark: string;
+}
+
+export interface EventsInfo {
+  events: EventRow[];
+  parents: EventRow[];
+  relations: string[];
+  eventMajors: string[];
+  parentMajors: string[];
+  budget: { people: string[]; rows: { label: string; values: (number | null)[] }[] } | null;
+}
+
+export type TableKey = 'income' | 'transfer' | 'event' | 'parent';
+
+export type ListKind = 'category' | 'payer' | 'method' | 'deduction';
 
 /** 앱설정 목록 바꾸기 */
 export interface SettingsChange {
@@ -36,6 +114,8 @@ export interface SettingsChange {
   major?: string;
   minor?: string;
   name?: string;
+  person?: string; // 정산 차감 항목
+  amount?: number;
 }
 
 export interface NewEntry {

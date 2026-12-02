@@ -11,6 +11,7 @@ class Sheet {
     this.name = name;
     this.grid = grid; // grid[r-1][c-1]
     this.maxRows = 1000;
+    this.formulas = {}; // 'r,c' → '=...'
   }
   get(r, c) {
     return (this.grid[r - 1] || [])[c - 1] ?? '';
@@ -35,6 +36,8 @@ class Sheet {
 class Range {
   constructor(sh, r, c, nr, nc) { Object.assign(this, { sh, r, c, nr, nc }); }
   each(fn) { for (let i = 0; i < this.nr; i++) for (let j = 0; j < this.nc; j++) fn(this.r + i, this.c + j, i, j); }
+  getValue() { return this.sh.get(this.r, this.c); }
+  getFormulas() { return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => this.sh.formulas[`${this.r + i},${this.c + j}`] || '')); }
   getValues() { return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => this.sh.get(this.r + i, this.c + j))); }
   getDisplayValues() { return this.getValues().map((row) => row.map(display)); }
   setValues(vals) { this.each((r, c, i, j) => this.sh.set(r, c, vals[i][j])); return this; }
@@ -46,6 +49,7 @@ class Range {
       else if (/^-?\d+(\.\d+)?$/.test(v)) v = Number(v);
     }
     this.sh.set(this.r, this.c, v);
+    delete this.sh.formulas[`${this.r},${this.c}`];
     return this;
   }
   clearContent() { this.each((r, c) => this.sh.set(r, c, '')); return this; }

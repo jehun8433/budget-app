@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import MonthSwitcher from '../../components/MonthSwitcher';
-import Segmented from '../../ui/Segmented';
-import CategoryIcon from '../../ui/CategoryIcon';
-import Pressy from '../../ui/Pressy';
-import Txt from '../../ui/Txt';
-import { useLedger } from '../../state/ledger';
-import { breakdown, filledRows, shortWon, sum } from '../../selectors';
-import { formatWon } from '../../utils';
-import { colors, radius } from '../../theme';
+import MonthSwitcher from '../components/MonthSwitcher';
+import TopBar from '../ui/TopBar';
+import Segmented from '../ui/Segmented';
+import CategoryIcon from '../ui/CategoryIcon';
+import Pressy from '../ui/Pressy';
+import Txt from '../ui/Txt';
+import { useLedger } from '../state/ledger';
+import { breakdown, filledRows, shortWon, sum } from '../selectors';
+import { formatWon } from '../utils';
+import { colors, radius } from '../theme';
 
 type By = 'major' | 'payer' | 'method';
 const PALETTE = ['#3B6EF5', '#F5A524', '#16A36A', '#F04452', '#8B5CF6', '#06B6D4', '#EC4899', '#84CC16', '#64748B', '#A16207'];
@@ -30,6 +31,7 @@ export default function Stats() {
 
   return (
     <SafeAreaView style={styles.page} edges={['top']}>
+      <TopBar title="통계" bg={colors.bgGray} />
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={{ paddingHorizontal: 4 }}>
           <MonthSwitcher suffix=" 통계" />
@@ -114,7 +116,7 @@ export default function Stats() {
 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.bgGray },
-  scroll: { padding: 16, paddingTop: 16, paddingBottom: 40, gap: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
+  scroll: { padding: 16, paddingTop: 4, paddingBottom: 40, gap: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
   card: { backgroundColor: colors.bg, borderRadius: radius.lg, padding: 20 },
   bars: { flexDirection: 'row', height: 170, marginTop: 14, gap: 6 },
   barCol: { flex: 1, alignItems: 'center', gap: 6 },

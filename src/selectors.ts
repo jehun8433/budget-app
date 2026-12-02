@@ -1,4 +1,4 @@
-import type { MonthBlock, SheetRow } from './types';
+import type { IncomeRow, LedgerData, MonthBlock, SheetRow } from './types';
 
 export const filledRows = (m: MonthBlock | null) => (m?.rows ?? []).filter((r) => r.amount !== null);
 export const emptyRows = (m: MonthBlock | null) => (m?.rows ?? []).filter((r) => r.amount === null);
@@ -36,4 +36,10 @@ export function shortWon(n: number): string {
   if (n >= 100000) return `${Math.round(n / 10000)}만`;
   if (n >= 10000) return `${Math.round(n / 1000) / 10}만`;
   return n.toLocaleString('ko-KR');
+}
+
+/** 그 달(시트의 '월' 칸 기준) 수입 */
+export function monthIncome(data: LedgerData | null, m: MonthBlock | null): IncomeRow[] {
+  if (!data?.income || !m) return [];
+  return data.income.rows.filter((r) => r.month === m.month && r.amount !== null && (!r.date || r.date.slice(0, 4) === String(m.year)));
 }

@@ -120,6 +120,7 @@ function ledgerData(rows, limit, settings) {
       categories: settings.categories,
       payers: settings.payers,
       methods: settings.methods,
+      deductions: settings.deductions || [],
       managed: true, // 앱설정 탭에서 관리 중
     };
   }
@@ -369,6 +370,7 @@ function ledgerSettingsApply(st, op) {
     }),
     payers: st.payers.slice(),
     methods: st.methods.slice(),
+    deductions: (st.deductions || []).slice(),
   };
   var find = function (m) {
     return next.categories.filter(function (c) {
@@ -402,6 +404,19 @@ function ledgerSettingsApply(st, op) {
     }
     return next;
   }
+  if (op.kind === 'deduction') {
+    var person = ledgerStr(op.person);
+    if (!person || !name) throw new Error('사람과 항목 이름을 적어 주세요');
+    next.deductions = (st.deductions || []).filter(function (d) {
+      return !(d.person === person && d.item === name);
+    });
+    if (op.op === 'add') {
+      var amount = ledgerNum(op.amount);
+      if (amount === null) throw new Error('금액을 적어 주세요');
+      next.deductions.push({ person: person, item: name, amount: amount });
+    }
+    return next;
+  }
   var key = op.kind === 'payer' ? 'payers' : op.kind === 'method' ? 'methods' : null;
   if (!key) throw new Error('알 수 없는 목록이에요');
   if (!name) throw new Error('이름을 적어 주세요');
@@ -416,6 +431,274 @@ function ledgerSettingsApply(st, op) {
   return next;
 }
 
+/* ===== 다른 탭: 수입 · 토스 이체 · 자금현황 · 경조사 =====
+ * wb(워크북 어댑터):
+ *   grid(sheet)      → 값 2차원 배열 (날짜는 'YYYY-MM-DD' 문자열), 탭이 없으면 null
+ *   formulas(sheet)  → 수식 2차원 배열 ('' = 수식 없음)
+ *   write(sheet, r, c, v), deleteCells(sheet, r, c, nr, nc)   (r, c는 1부터)
+ */
+var LEDGER_TABLES = {
+  income: { sheet: 'asset', headers: ['월', '대분류', '소분류', '내용', '금액', '일자', '비고'], keys: ['month', 'major', 'person', 'memo', 'amount', 'date', 'note'] },
+  transfer: { sheet: 'asset', headers: ['월', '이체자', '이체금액', '이체일자', '비고'], keys: ['month', 'who', 'amount', 'date', 'note'] },
+  event: { sheet: 'event', headers: ['구분', '관계', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'relation', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
+  parent: { sheet: 'event', headers: ['구분', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
+};
+
+function ledgerCell(grid, r, c) {
+  var row = grid[r - 1];
+  return row ? row[c - 1] : '';
+}
+
+function ledgerFindText(grid, text, fromRow, col) {
+  for (var r = fromRow || 1; r <= grid.length; r++) {
+    var row = grid[r - 1] || [];
+    for (var c = col || 1; c <= (col || row.length); c++) {
+      if (ledgerStr(row[c - 1]) === text) return { r: r, c: c };
+    }
+  }
+  return null;
+}
+
+function ledgerFindHeader(grid, headers) {
+  for (var r = 1; r <= grid.length; r++) {
+    var row = grid[r - 1] || [];
+    for (var c = 1; c + headers.length - 1 <= row.length; c++) {
+      var ok = true;
+      for (var i = 0; i < headers.length && ok; i++) ok = ledgerStr(row[c - 1 + i]) === headers[i];
+      if (ok) return { r: r, c: c };
+    }
+  }
+  return null;
+}
+
+function ledgerDateStr(v) {
+  var s = ledgerStr(v);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+
+function ledgerTable(wb, key, names) {
+  var spec = LEDGER_TABLES[key];
+  var sheet = names[spec.sheet];
+  var grid = wb.grid(sheet);
+  if (!grid) return null;
+  var h = ledgerFindHeader(grid, spec.headers);
+  if (!h) return null;
+  var rows = [];
+  for (var r = h.r + 1; r <= grid.length; r++) {
+    var cells = spec.headers.map(function (_, i) {
+      return ledgerCell(grid, r, h.c + i);
+    });
+    if (cells.every(function (v) { return ledgerStr(v) === ''; })) break;
+    var rec = { row: r };
+    spec.keys.forEach(function (k, i) {
+      rec[k] = k === 'month' || k === 'amount' ? ledgerNum(cells[i]) : k === 'date' ? ledgerDateStr(cells[i]) : ledgerStr(cells[i]);
+    });
+    rows.push(rec);
+  }
+  return { key: key, sheet: sheet, spec: spec, h: h, rows: rows };
+}
+
+function ledgerTableRecordValues(t, rec) {
+  return t.spec.keys.map(function (k) {
+    var v = rec[k];
+    return v === null || v === undefined ? '' : v;
+  });
+}
+
+function ledgerTableAdd(wb, names, key, rec) {
+  var t = ledgerTable(wb, key, names);
+  if (!t) throw new Error("'" + LEDGER_TABLES[key].headers.join(' | ') + "' 표를 찾지 못했어요");
+  var row = t.h.r + 1 + t.rows.length;
+  ledgerTableRecordValues(t, rec).forEach(function (v, i) {
+    wb.write(t.sheet, row, t.h.c + i, v);
+  });
+  return { row: row, action: 'insert', newMonth: false };
+}
+
+function ledgerTableCheck(t, row, expect) {
+  var cur = t && t.rows.filter(function (x) { return x.row === row; })[0];
+  var same =
+    cur &&
+    Object.keys(expect || {}).every(function (k) {
+      return String(cur[k] === null ? '' : cur[k]) === String(expect[k] === null ? '' : expect[k]);
+    });
+  if (!same) throw new Error('그 사이 시트 내용이 바뀌었어요. 새로고침 후 다시 해 주세요.');
+  return cur;
+}
+
+function ledgerTableUpdate(wb, names, key, row, expect, rec) {
+  var t = ledgerTable(wb, key, names);
+  ledgerTableCheck(t, row, expect);
+  t.spec.keys.forEach(function (k, i) {
+    if (k in rec) wb.write(t.sheet, row, t.h.c + i, rec[k] === null || rec[k] === undefined ? '' : rec[k]);
+  });
+  return { row: row, action: 'update', newMonth: false };
+}
+
+function ledgerTableDelete(wb, names, key, row, expect) {
+  var t = ledgerTable(wb, key, names);
+  ledgerTableCheck(t, row, expect);
+  wb.deleteCells(t.sheet, row, t.h.c, 1, t.spec.headers.length);
+  return { row: row, action: 'delete', newMonth: false };
+}
+
+/** 수식이 없거나 숫자 계산식(=14000000+370000)이면 앱에서 고쳐도 되는 칸 */
+function ledgerEditable(formula) {
+  var f = ledgerStr(formula);
+  return f === '' || /^=[\d+\-*/().,\s]+$/.test(f);
+}
+
+/** 자금현황 블록: [자금현황] → **총자금** 줄(현재·목표) → 사람 이름 줄 → 항목들 → **총대출** */
+function ledgerAssets(wb, names) {
+  var sheet = names.asset;
+  var g = wb.grid(sheet);
+  if (!g) return null;
+  var f = wb.formulas(sheet) || [];
+  var a = ledgerFindText(g, '[자금현황]');
+  if (!a) return null;
+  var c0 = a.c;
+  var tot = ledgerFindText(g, '**총자금**', a.r, c0);
+  if (!tot) return null;
+  var curCol = 0;
+  var tgtCol = 0;
+  var tgtLabel = '';
+  for (var c = c0 + 1; c <= c0 + 6; c++) {
+    var label = ledgerStr(ledgerCell(g, tot.r, c));
+    if (label === '현재') curCol = c;
+    if (label.indexOf('목표') >= 0) {
+      tgtCol = c;
+      tgtLabel = label;
+    }
+  }
+  var current = curCol ? ledgerNum(ledgerCell(g, tot.r + 1, curCol)) : null;
+  var target = tgtCol ? ledgerNum(ledgerCell(g, tot.r + 1, tgtCol)) : null;
+  // 사람 이름 줄
+  var pr = tot.r + 2;
+  while (pr <= tot.r + 6 && !(ledgerStr(ledgerCell(g, pr, c0)) === '' && ledgerStr(ledgerCell(g, pr, c0 + 1)) && ledgerStr(ledgerCell(g, pr, c0 + 2)))) pr++;
+  if (pr > tot.r + 6) return null;
+  var people = [ledgerStr(ledgerCell(g, pr, c0 + 1)), ledgerStr(ledgerCell(g, pr, c0 + 2))];
+  var items = [];
+  var r = pr + 1;
+  for (; r <= g.length; r++) {
+    var name = ledgerStr(ledgerCell(g, r, c0));
+    if (!name || name.charAt(0) === '*') break;
+    items.push({
+      row: r,
+      name: name,
+      place: ledgerStr(ledgerCell(g, r, c0 + 3)),
+      values: [1, 2].map(function (k) {
+        var raw = ledgerCell(g, r, c0 + k);
+        return { col: c0 + k, value: ledgerNum(raw), text: ledgerStr(raw), editable: ledgerEditable(ledgerCell(f, r, c0 + k)) };
+      }),
+    });
+  }
+  var loans = [];
+  var loanTotal = null;
+  var lt = ledgerFindText(g, '**총대출**', r, c0);
+  if (lt) {
+    for (var c2 = c0 + 1; c2 <= c0 + 4 && loanTotal === null; c2++) loanTotal = ledgerNum(ledgerCell(g, lt.r, c2));
+    for (var lr = lt.r + 1; lr <= g.length; lr++) {
+      var ln = ledgerStr(ledgerCell(g, lr, c0));
+      if (!ln || ln.charAt(0) === '*') break;
+      var desc = ledgerStr(ledgerCell(g, lr, c0 + 1));
+      var rate = desc.match(/([\d.]+)\s*%/);
+      loans.push({ row: lr, name: ln, desc: desc, amount: ledgerNum(ledgerCell(g, lr, c0 + 2)), rate: rate ? Number(rate[1]) : null });
+    }
+  }
+  return { sheet: sheet, people: people, current: current, target: target, targetLabel: tgtLabel, items: items, loans: loans, loanTotal: loanTotal };
+}
+
+function ledgerAssetSet(wb, names, row, col, value, expectName) {
+  var as = ledgerAssets(wb, names);
+  var item = as && as.items.filter(function (x) { return x.row === row; })[0];
+  if (!item || item.name !== expectName) throw new Error('그 사이 시트 내용이 바뀌었어요. 새로고침 후 다시 해 주세요.');
+  var cell = item.values.filter(function (v) { return v.col === col; })[0];
+  if (!cell) throw new Error('고칠 수 없는 칸이에요');
+  if (!cell.editable) throw new Error('이 칸은 시트 수식으로 자동 계산돼요');
+  wb.write(as.sheet, row, col, value === null ? '-' : value);
+  return { row: row, action: 'update', newMonth: false };
+}
+
+/** 경조사 탭의 [양가 부모님 용돈 기준] 표 */
+function ledgerParentBudget(wb, names) {
+  var g = wb.grid(names.event);
+  if (!g) return null;
+  var a = ledgerFindText(g, '[양가 부모님 용돈 기준]');
+  if (!a) return null;
+  var people = [ledgerStr(ledgerCell(g, a.r, a.c + 1)), ledgerStr(ledgerCell(g, a.r, a.c + 2))];
+  var rows = [];
+  for (var r = a.r + 1; r <= g.length; r++) {
+    var label = ledgerStr(ledgerCell(g, r, a.c));
+    if (!label) break;
+    rows.push({ label: label, values: [ledgerNum(ledgerCell(g, r, a.c + 1)), ledgerNum(ledgerCell(g, r, a.c + 2))] });
+    if (label === '총') break;
+  }
+  return { people: people, rows: rows };
+}
+
+/** 지출내역 탭 [예상지출] 표에서 사람별 고정 차감(용돈·저축) 뽑기 → 정산 기본값 */
+function ledgerPlanDeductions(grid) {
+  var out = [];
+  if (!grid) return out;
+  var a = ledgerFindText(grid, '[예상지출]');
+  if (!a) return out;
+  var c0 = a.c;
+  var ff = { kind: '', payer: '', major: '' };
+  for (var r = a.r + 2; r <= Math.min(grid.length, a.r + 60); r++) {
+    var kind = ledgerStr(ledgerCell(grid, r, c0));
+    if (/^(월지출|월저축|총)/.test(kind)) {
+      ff = { kind: '', payer: '', major: '' };
+      continue;
+    }
+    if (kind) {
+      ff.kind = kind;
+      ff.payer = '';
+      ff.major = '';
+    }
+    var payer = ledgerStr(ledgerCell(grid, r, c0 + 1));
+    var major = ledgerStr(ledgerCell(grid, r, c0 + 3));
+    if (payer) ff.payer = payer;
+    if (major) ff.major = major;
+    var minor = ledgerStr(ledgerCell(grid, r, c0 + 4));
+    var amount = ledgerNum(ledgerCell(grid, r, c0 + 5));
+    if (amount === null) continue;
+    if (ff.major.indexOf('용돈') >= 0 && minor) out.push({ person: minor, item: '용돈', amount: amount });
+    else if (ff.kind === '저축' && ff.payer && ff.payer !== '공동')
+      out.push({ person: ff.payer, item: ff.major + (minor && minor !== '-' ? '(' + minor + ')' : ''), amount: amount });
+  }
+  return out;
+}
+
+/** 다른 탭 정보 모아서 읽기 */
+function ledgerExtras(wb, names) {
+  var income = ledgerTable(wb, 'income', names);
+  var transfer = ledgerTable(wb, 'transfer', names);
+  var event = ledgerTable(wb, 'event', names);
+  var parent = ledgerTable(wb, 'parent', names);
+  var uniq = function (list, key) {
+    var out = [];
+    list.forEach(function (x) {
+      if (x[key] && out.indexOf(x[key]) < 0) out.push(x[key]);
+    });
+    return out;
+  };
+  return {
+    income: income ? { rows: income.rows, majors: uniq(income.rows, 'major') } : null,
+    transfers: transfer ? transfer.rows : null,
+    assets: ledgerAssets(wb, names),
+    events: event || parent
+      ? {
+          events: event ? event.rows : [],
+          parents: parent ? parent.rows : [],
+          relations: event ? uniq(event.rows, 'relation') : [],
+          eventMajors: event ? uniq(event.rows, 'major') : [],
+          parentMajors: parent ? uniq(parent.rows, 'major') : [],
+          budget: ledgerParentBudget(wb, names),
+        }
+      : null,
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -428,6 +711,12 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerTag: ledgerTag,
     ledgerSettingsFromRows: ledgerSettingsFromRows,
     ledgerSettingsApply: ledgerSettingsApply,
+    ledgerExtras: ledgerExtras,
+    ledgerTableAdd: ledgerTableAdd,
+    ledgerTableUpdate: ledgerTableUpdate,
+    ledgerTableDelete: ledgerTableDelete,
+    ledgerAssetSet: ledgerAssetSet,
+    ledgerPlanDeductions: ledgerPlanDeductions,
   };
 }
 
@@ -462,9 +751,13 @@ function handlePost_(e) {
       if (body.action === 'add') result = ledgerAdd(ctx.adapter, body.entry);
       else if (body.action === 'update') result = ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
       else if (body.action === 'delete') result = ledgerDelete(ctx.adapter, body.row, body.expect);
+      else if (body.action === 'table.add') result = ledgerTableAdd(workbook_(), tabNames_(), body.table, body.record);
+      else if (body.action === 'table.update') result = ledgerTableUpdate(workbook_(), tabNames_(), body.table, body.row, body.expect, body.record);
+      else if (body.action === 'table.delete') result = ledgerTableDelete(workbook_(), tabNames_(), body.table, body.row, body.expect);
+      else if (body.action === 'asset.set') result = ledgerAssetSet(workbook_(), tabNames_(), body.row, body.col, body.value, body.name);
       else if (body.action === 'settings') {
         var sh = settingsSheet_(ctx);
-        writeSettings_(sh, ledgerSettingsApply(readSettings_(sh), body.change));
+        writeSettings_(sh, ledgerSettingsApply(readSettings_(sh, ctx), body.change));
         result = { row: 0, action: 'settings', newMonth: false };
       }
       else throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
@@ -526,11 +819,67 @@ function respond_(fn) {
 function loadData_() {
   var ctx = context_();
   var rows = ledgerParse(ctx.adapter.read());
-  var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows)));
+  var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows), ctx));
+  var extras = ledgerExtras(workbook_(), tabNames_());
+  d.income = extras.income;
+  d.transfers = extras.transfers;
+  d.assets = extras.assets;
+  d.events = extras.events;
   d.logicVersion = LEDGER_LOGIC_VERSION;
   d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
   d.sheetName = ctx.name;
   return d;
+}
+
+/* ===== 워크북 어댑터 (수입·이체·자금현황·경조사 탭) ===== */
+function tabNames_() {
+  var props = PropertiesService.getScriptProperties();
+  return {
+    asset: String(props.getProperty('ASSET_SHEET') || '자금현황').trim(),
+    event: String(props.getProperty('EVENT_SHEET') || '경조사').trim(),
+  };
+}
+
+function workbook_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var tz = ss.getSpreadsheetTimeZone();
+  var cache = {};
+  var fmt = function (v) {
+    return v instanceof Date ? Utilities.formatDate(v, tz, 'yyyy-MM-dd') : v;
+  };
+  var range = function (name) {
+    var sh = ss.getSheetByName(name);
+    if (!sh) return null;
+    var lr = sh.getLastRow();
+    var lc = sh.getLastColumn();
+    return lr && lc ? sh.getRange(1, 1, lr, lc) : null;
+  };
+  return {
+    grid: function (name) {
+      if (!(name in cache)) {
+        var sh = ss.getSheetByName(name);
+        var rg = range(name);
+        cache[name] = !sh ? null : !rg ? [] : rg.getValues().map(function (row) {
+          return row.map(fmt);
+        });
+      }
+      return cache[name];
+    },
+    formulas: function (name) {
+      var rg = range(name);
+      return rg ? rg.getFormulas() : null;
+    },
+    write: function (name, r, c, v) {
+      if (v === null || v === undefined) v = '';
+      if (typeof v === 'string' && /^[=+@]/.test(v)) v = "'" + v;
+      ss.getSheetByName(name).getRange(r, c).setValue(v);
+      delete cache[name];
+    },
+    deleteCells: function (name, r, c, nr, nc) {
+      ss.getSheetByName(name).getRange(r, c, nr, nc).deleteCells(SpreadsheetApp.Dimension.ROWS);
+      delete cache[name];
+    },
+  };
 }
 
 /* ===== 앱설정 탭 =====
@@ -544,16 +893,25 @@ function settingsSheet_(ctx, rows) {
   var sh = ss.getSheetByName(SETTINGS_SHEET);
   if (!sh) {
     sh = ss.insertSheet(SETTINGS_SHEET);
-    writeSettings_(sh, ledgerSettingsFromRows(rows || ledgerParse(ctx.adapter.read())));
+    var st = ledgerSettingsFromRows(rows || ledgerParse(ctx.adapter.read()));
+    st.deductions = ledgerPlanDeductions(workbook_().grid(ctx.name));
+    writeSettings_(sh, st);
   }
   return sh;
 }
 
-function readSettings_(sh) {
-  var st = { categories: [], payers: [], methods: [] };
+function readSettings_(sh, ctx) {
+  var st = { categories: [], payers: [], methods: [], deductions: [] };
+  // 정산 차감 항목(H~J열)이 아직 없으면 지출내역 탭의 [예상지출] 표에서 만들어 둠
+  if (ctx && String(sh.getRange(1, 8).getValue()).trim() !== '사람') {
+    sh.getRange(1, 8).setValue('사람'); // 표시를 먼저 해서 아래 읽기에서 다시 들어오지 않게
+    var cur = readSettings_(sh, null);
+    cur.deductions = ledgerPlanDeductions(workbook_().grid(ctx.name));
+    writeSettings_(sh, cur);
+  }
   var last = sh.getLastRow();
   if (last < 2) return st;
-  var vals = sh.getRange(2, 1, last - 1, 6).getDisplayValues();
+  var vals = sh.getRange(2, 1, last - 1, 10).getDisplayValues();
   var index = {};
   vals.forEach(function (r) {
     var major = String(r[0]).trim();
@@ -570,6 +928,10 @@ function readSettings_(sh) {
     var method = String(r[5]).trim();
     if (payer && st.payers.indexOf(payer) < 0) st.payers.push(payer);
     if (method && st.methods.indexOf(method) < 0) st.methods.push(method);
+    var dPerson = String(r[7]).trim();
+    var dItem = String(r[8]).trim();
+    var dAmount = ledgerNum(r[9]);
+    if (dPerson && dItem && dAmount !== null) st.deductions.push({ person: dPerson, item: dItem, amount: dAmount });
   });
   return st;
 }
@@ -582,7 +944,8 @@ function writeSettings_(sh, st) {
       pairs.push([c.major, m]);
     });
   });
-  var n = Math.max(pairs.length, st.payers.length, st.methods.length, 1);
+  var ded = st.deductions || [];
+  var n = Math.max(pairs.length, st.payers.length, st.methods.length, ded.length, 1);
   var out = [];
   for (var i = 0; i < n; i++) {
     out.push([
@@ -592,17 +955,23 @@ function writeSettings_(sh, st) {
       st.payers[i] || '',
       '',
       st.methods[i] || '',
+      '',
+      ded[i] ? ded[i].person : '',
+      ded[i] ? ded[i].item : '',
+      ded[i] ? ded[i].amount : '',
     ]);
   }
   var maxRows = Math.max(sh.getMaxRows(), n + 1);
   if (sh.getMaxRows() < n + 1) sh.insertRowsAfter(sh.getMaxRows(), n + 1 - sh.getMaxRows());
-  sh.getRange(2, 1, maxRows - 1, 6).clearContent();
-  sh.getRange(1, 1, 1, 6).setValues([['대분류', '소분류', '', '결제자', '', '결제수단']]).setFontWeight('bold').setBackground('#EEF2FF');
-  sh.getRange(1, 3).setBackground(null);
-  sh.getRange(1, 5).setBackground(null);
-  sh.getRange(2, 1, n, 6).setValues(out);
+  sh.getRange(2, 1, maxRows - 1, 10).clearContent();
+  sh.getRange(1, 1, 1, 10).setValues([['대분류', '소분류', '', '결제자', '', '결제수단', '', '사람', '정산 차감 항목', '금액']]).setFontWeight('bold').setBackground('#EEF2FF');
+  [3, 5, 7].forEach(function (c) {
+    sh.getRange(1, c).setBackground(null);
+  });
+  sh.getRange(2, 1, n, 10).setValues(out);
   sh.setFrozenRows(1);
-  sh.getRange(1, 8).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요.').setFontColor('#8A94A3');
+  sh.getRange(1, 12).setValue('가계부 앱이 쓰는 목록이에요. 직접 고쳐도 되고, 위에서부터 순서대로 앱에 보여요. 정산 차감 항목 = 월말 정산 때 급여에서 빼는 용돈·저축').setFontColor('#8A94A3');
+  sh.getRange(1, 8, 1, 1).setFontWeight('bold');
 }
 
 function findHeader_(sh) {

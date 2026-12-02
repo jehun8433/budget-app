@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -57,7 +57,7 @@ function TopBar({ title, onBack }: { title?: string; onBack?: () => void }) {
 
 const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {};
 
-export default function EntryEditor({ row }: { row: SheetRow | null }) {
+export default function EntryEditor({ row, switcher }: { row: SheetRow | null; switcher?: ReactNode }) {
   const L = useLedger();
   const data = L.data!;
   const me = L.config.me;
@@ -175,6 +175,7 @@ export default function EntryEditor({ row }: { row: SheetRow | null }) {
       <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
         <TopBar onBack={mode === 'edit' ? () => setStep('detail') : undefined} />
         <View style={styles.amountTop}>
+          {switcher ? <View style={{ marginBottom: 18 }}>{switcher}</View> : null}
           {mode === 'fill' ? (
             <View style={styles.fillHead}>
               <CategoryIcon major={row!.major} size={36} />

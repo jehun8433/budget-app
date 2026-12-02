@@ -30,10 +30,10 @@ export default function Manage() {
   const L = useLedger();
   const [pending, setPending] = useState<Pending>(null);
   const info = TITLES[kind ?? ''];
-  if (!info || !L.data) return <Redirect href="/settings" />;
+  if (!info || !L.data) return <Redirect href="/more" />;
   const data = L.data;
 
-  const back = () => (router.canGoBack() ? router.back() : router.replace('/settings'));
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/more'));
   const keep = '지난 내역은 시트에 그대로 남아요.';
 
   let body: React.ReactNode;

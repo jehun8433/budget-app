@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { AppState } from 'react-native';
 import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from '../api';
 import { loadConfig, saveConfig, takeConnectFromUrl, type Config } from '../config';
-import type { LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow } from '../types';
+import type { LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow, TableKey } from '../types';
 
 interface Ledger {
   ready: boolean;
@@ -20,6 +20,10 @@ interface Ledger {
   update: (r: SheetRow, f: RowFields) => Promise<void>;
   remove: (r: SheetRow) => Promise<void>;
   changeSettings: (c: SettingsChange) => Promise<void>;
+  addRecord: (table: TableKey, record: Record<string, unknown>, toast: string) => Promise<void>;
+  updateRecord: (table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>, toast: string) => Promise<void>;
+  deleteRecord: (table: TableKey, row: number, expect: Record<string, unknown>, toast: string) => Promise<void>;
+  setAsset: (row: number, col: number, value: number | null, name: string) => Promise<void>;
   connect: (url: string, pin: string) => Promise<void>;
   startDemo: () => Promise<void>;
   disconnect: () => Promise<void>;
@@ -85,7 +89,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       let c = await loadConfig();
       const invited = takeConnectFromUrl();
       if (invited) c = { ...c, mode: 'sheet', url: invited };
-      if (!c.mode && process.env.EXPO_PUBLIC_SEED === '1') c = { ...c, mode: 'demo', me: c.me || '제훈' };
+      if (!c.mode && process.env.EXPO_PUBLIC_SEED === '1') c = { ...c, mode: 'demo', me: c.me || '민준' };
       await saveConfig(c);
       setConfig(c);
       if (c.mode === 'sheet' && c.url) setBackend(sheetBackend(c.url, c.pin));
@@ -194,6 +198,28 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     },
     [backend, showToast, handleError],
   );
+  // 수입·이체·경조사·자금현황 (토스트 문구를 직접 받음)
+  const plain = useCallback(
+    async (fn: () => Promise<SaveResponse>, msg: string) => {
+      try {
+        const res = await fn();
+        setData(res.data);
+        if (msg) showToast(msg);
+      } catch (e) {
+        if (isPinError(e)) handleError(e);
+        throw e;
+      }
+    },
+    [showToast, handleError],
+  );
+  const addRecord = useCallback((t: TableKey, rec: Record<string, unknown>, msg: string) => plain(() => backend!.tableAdd(t, rec), msg), [backend, plain]);
+  const updateRecord = useCallback(
+    (t: TableKey, row: number, ex: Record<string, unknown>, rec: Record<string, unknown>, msg: string) => plain(() => backend!.tableUpdate(t, row, ex, rec), msg),
+    [backend, plain],
+  );
+  const deleteRecord = useCallback((t: TableKey, row: number, ex: Record<string, unknown>, msg: string) => plain(() => backend!.tableDelete(t, row, ex), msg), [backend, plain]);
+  const setAsset = useCallback((row: number, col: number, v: number | null, name: string) => plain(() => backend!.assetSet(row, col, v, name), ''), [backend, plain]);
+
   const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r)), r.minor)), [backend, run]);
 
   const connect = useCallback(
@@ -246,10 +272,10 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ledger>(
     () => ({
-      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings,
+      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset,
       connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
     }),
-    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, changeSettings, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

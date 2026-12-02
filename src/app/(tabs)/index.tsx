@@ -9,7 +9,8 @@ import Chips from '../../ui/Chips';
 import ListRow from '../../ui/ListRow';
 import CategoryIcon from '../../ui/CategoryIcon';
 import { useLedger } from '../../state/ledger';
-import { breakdown, byRecent, emptyRows, filledRows, lastMonthSameDay, sum } from '../../selectors';
+import { breakdown, byRecent, emptyRows, filledRows, lastMonthSameDay, monthIncome, shortWon, sum } from '../../selectors';
+import { settle, settleReady } from '../../settlement';
 import { formatWon, shortDate } from '../../utils';
 import { colors, radius } from '../../theme';
 
@@ -49,6 +50,12 @@ export default function Home() {
   const recent = byRecent(filled).slice(0, 5);
 
   const diff = prev === null ? null : total - prev;
+  const income = monthIncome(data, month).reduce((s, r) => s + (r.amount ?? 0), 0);
+  // 정산: 급여 기간이 끝났거나 진행 중인 가장 최근 달
+  const settleMonth = data?.months.find((m) => settleReady(m.year, m.month) !== 'future');
+  const settles = data && settleMonth && data.income ? data.payers.map((p) => settle(data, settleMonth.year, settleMonth.month, p)) : [];
+  const assets = data?.assets;
+  const goal = assets?.current && assets?.target ? Math.min(1, assets.current / assets.target) : null;
 
   return (
     <SafeAreaView style={styles.page} edges={['top']}>
@@ -120,6 +127,52 @@ export default function Home() {
             </>
           )}
         </Pressy>
+
+        {/* 수입 · 정산 · 자산 */}
+        <View style={styles.duo}>
+          <Pressy onPress={() => router.push({ pathname: '/history', params: { kind: 'income' } })} style={[styles.card, styles.half]} scale={0.97}>
+            <Txt v="label" color={colors.text2}>
+              {month?.month}월 수입
+            </Txt>
+            <Txt v="heading" num color={income ? colors.green : colors.text4} style={{ marginTop: 4 }}>
+              {data?.income ? `+${shortWon(income)}` : '-'}
+            </Txt>
+          </Pressy>
+          <Pressy onPress={() => router.push('/assets')} style={[styles.card, styles.half]} scale={0.97}>
+            <Txt v="label" color={colors.text2}>
+              자산 목표
+            </Txt>
+            <Txt v="heading" num style={{ marginTop: 4 }}>
+              {goal === null ? '-' : `${Math.round(goal * 1000) / 10}%`}
+            </Txt>
+            {goal !== null && (
+              <View style={[styles.track, { marginTop: 8 }]}>
+                <View style={[styles.fill, { width: `${goal * 100}%` }]} />
+              </View>
+            )}
+          </Pressy>
+        </View>
+
+        {settles.length > 0 && settleMonth && (
+          <Card title={`${settleMonth.month}월 정산`} action="자세히" onAction={() => router.push('/settle')}>
+            <View style={{ gap: 10, marginTop: 4 }}>
+              {settles.map((s) => (
+                <Pressy key={s.person} onPress={() => router.push('/settle')} style={styles.settleRow} scale={0.98}>
+                  <Txt v="body" weight="600" style={{ flex: 1 }}>
+                    {s.person}
+                  </Txt>
+                  <Txt v="label" color={s.amount >= 0 ? colors.primary : colors.orange}>
+                    {s.amount >= 0 ? '토스로 보낼 돈' : '토스에서 받을 돈'}
+                  </Txt>
+                  <Txt v="body" weight="700" num>
+                    {formatWon(Math.abs(s.amount))}
+                  </Txt>
+                  {s.settled.length > 0 && <Txt v="label">✅</Txt>}
+                </Pressy>
+              ))}
+            </View>
+          </Card>
+        )}
 
         {/* 채워야 할 항목 */}
         {empties.length > 0 && (
@@ -221,6 +274,9 @@ const styles = StyleSheet.create({
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginTop: 10 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  duo: { flexDirection: 'row', gap: 12 },
+  half: { flex: 1, padding: 18 },
+  settleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bgGray, borderRadius: 12, padding: 14 },
   fillBtn: { backgroundColor: colors.primarySoft, paddingHorizontal: 12, height: 32, borderRadius: 16, justifyContent: 'center' },
   catRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   catTop: { flexDirection: 'row', justifyContent: 'space-between' },

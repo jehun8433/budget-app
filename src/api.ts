@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
-import { demoRows, demoSettings } from './demoSheet';
-import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange } from './types';
+import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
+import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -15,6 +15,10 @@ export interface Backend {
   update(row: number, expect: RowExpect, fields: RowFields): Promise<SaveResponse>;
   remove(row: number, expect: RowExpect): Promise<SaveResponse>;
   settings(change: SettingsChange): Promise<SaveResponse>;
+  tableAdd(table: TableKey, record: Record<string, unknown>): Promise<SaveResponse>;
+  tableUpdate(table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>): Promise<SaveResponse>;
+  tableDelete(table: TableKey, row: number, expect: Record<string, unknown>): Promise<SaveResponse>;
+  assetSet(row: number, col: number, value: number | null, name: string): Promise<SaveResponse>;
 }
 
 export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | '';
@@ -72,6 +76,35 @@ export function sheetBackend(url: string, pin: string): Backend {
     update: (row, expect, fields) => save({ action: 'update', row, expect, fields }),
     remove: (row, expect) => save({ action: 'delete', row, expect }),
     settings: (change) => save({ action: 'settings', change }),
+    tableAdd: (table, record) => save({ action: 'table.add', table, record }),
+    tableUpdate: (table, row, expect, record) => save({ action: 'table.update', table, row, expect, record }),
+    tableDelete: (table, row, expect) => save({ action: 'table.delete', table, row, expect }),
+    assetSet: (row, col, value, name) => save({ action: 'asset.set', row, col, value, name }),
+  };
+}
+
+/** 메모리 속 워크북 (체험 모드) */
+export function memoryWorkbook(sheets: Record<string, { values: unknown[][]; formulas: string[][] }>): core.Workbook {
+  return {
+    grid: (n) => sheets[n]?.values ?? null,
+    formulas: (n) => sheets[n]?.formulas ?? null,
+    write: (n, r, c, v) => {
+      const sh = sheets[n];
+      while (sh.values.length < r) {
+        sh.values.push([]);
+        sh.formulas.push([]);
+      }
+      sh.values[r - 1][c - 1] = v;
+      sh.formulas[r - 1][c - 1] = '';
+    },
+    deleteCells: (n, r, c, _nr, nc) => {
+      const sh = sheets[n];
+      for (let row = r; row <= sh.values.length; row++)
+        for (let col = c; col < c + nc; col++) {
+          sh.values[row - 1][col - 1] = sh.values[row]?.[col - 1] ?? '';
+          sh.formulas[row - 1][col - 1] = sh.formulas[row]?.[col - 1] ?? '';
+        }
+    },
   };
 }
 
@@ -97,8 +130,20 @@ export function memoryAdapter(rows: Record<string, unknown>[]): SheetAdapter & {
 
 export function demoBackend(): Backend {
   const adapter = memoryAdapter(demoRows());
-  let settings = demoSettings();
-  const data = () => core.ledgerData(core.ledgerParse(adapter.read()), 13, settings);
+  let settings: core.Settings = demoSettings();
+  const wb = memoryWorkbook(demoWorkbook());
+  const names = { asset: '자금현황', event: '경조사' };
+  const data = (): LedgerData => {
+    const d = core.ledgerData(core.ledgerParse(adapter.read()), 13, settings);
+    const x = core.ledgerExtras(wb, names);
+    // 체험 모드는 시트 수식 계산이 없으니 총자금을 직접 더함
+    if (x.assets) {
+      const ps = x.assets.items.filter((i) => !/상품권|지역화폐/.test(i.name));
+      x.assets.current = ps.reduce((s, i) => s + i.values.reduce((t, v) => t + (v.value ?? 0), 0), 0);
+      x.assets.items[0].values[0].value = (x.transfers ?? []).reduce((s, t) => s + (t.amount ?? 0), 0) + 8000000;
+    }
+    return { ...d, ...x, autoUpdate: true, sheetName: '지출내역' };
+  };
   const wrap = async (fn: () => SaveResult): Promise<SaveResponse> => {
     await new Promise((r) => setTimeout(r, 300));
     const result = fn();
@@ -115,5 +160,9 @@ export function demoBackend(): Backend {
         settings = core.ledgerSettingsApply(settings, change);
         return { row: 0, action: 'settings', newMonth: false };
       }),
+    tableAdd: (table, record) => wrap(() => core.ledgerTableAdd(wb, names, table, record)),
+    tableUpdate: (table, row, expect, record) => wrap(() => core.ledgerTableUpdate(wb, names, table, row, expect, record)),
+    tableDelete: (table, row, expect) => wrap(() => core.ledgerTableDelete(wb, names, table, row, expect)),
+    assetSet: (row, col, value, name) => wrap(() => core.ledgerAssetSet(wb, names, row, col, value, name)),
   };
 }
