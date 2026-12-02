@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -30,9 +29,13 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
   const [category, setCategory] = useState(CATEGORIES.expense[0].name);
   const [memo, setMemo] = useState('');
   const [date, setDate] = useState(toDateString(new Date()));
+  const [error, setError] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
+    setError('');
+    setConfirmingDelete(false);
     if (editing) {
       setType(editing.type);
       setAmount(String(editing.amount));
@@ -56,7 +59,7 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
   const submit = () => {
     const value = parseInt(amount.replace(/[^0-9]/g, ''), 10);
     if (!value || value <= 0) {
-      Alert.alert('금액을 입력해 주세요');
+      setError('금액을 입력해 주세요');
       return;
     }
     onSubmit({ type, amount: value, category, memo: memo.trim(), date });
@@ -64,10 +67,9 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
 
   const confirmDelete = () => {
     if (!editing) return;
-    Alert.alert('삭제할까요?', '이 내역은 복구할 수 없어요.', [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => onDelete(editing.id) },
-    ]);
+    // 한 번 누르면 확인 상태, 한 번 더 누르면 삭제 (iOS/Android/웹 모두 동일하게 동작)
+    if (confirmingDelete) onDelete(editing.id);
+    else setConfirmingDelete(true);
   };
 
   const accent = type === 'expense' ? colors.expense : colors.income;
@@ -111,7 +113,10 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
               <TextInput
                 style={[styles.amountInput, { color: accent }]}
                 value={display}
-                onChangeText={(t) => setAmount(t.replace(/[^0-9]/g, '').slice(0, 12))}
+                onChangeText={(t) => {
+                  setAmount(t.replace(/[^0-9]/g, '').slice(0, 12));
+                  setError('');
+                }}
                 keyboardType="number-pad"
                 placeholder="0"
                 placeholderTextColor={colors.border}
@@ -119,6 +124,7 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
               />
               <Text style={[styles.won, { color: accent }]}>원</Text>
             </View>
+            {!!error && <Text style={styles.error}>{error}</Text>}
 
             <Text style={styles.label}>카테고리</Text>
             <View style={styles.chips}>
@@ -162,8 +168,13 @@ export default function TransactionForm({ visible, editing, onClose, onSubmit, o
             />
 
             {editing && (
-              <Pressable onPress={confirmDelete} style={styles.deleteBtn}>
-                <Text style={styles.deleteText}>이 내역 삭제</Text>
+              <Pressable
+                onPress={confirmDelete}
+                style={[styles.deleteBtn, confirmingDelete && { backgroundColor: colors.expense }]}
+              >
+                <Text style={[styles.deleteText, confirmingDelete && { color: '#fff' }]}>
+                  {confirmingDelete ? '한 번 더 누르면 삭제돼요' : '이 내역 삭제'}
+                </Text>
               </Pressable>
             )}
           </ScrollView>
@@ -192,7 +203,15 @@ const styles = StyleSheet.create({
   segmentText: { fontSize: 15, fontWeight: '600', color: colors.sub },
   label: { marginTop: 24, marginBottom: 10, fontSize: 13, fontWeight: '600', color: colors.sub },
   amountRow: { flexDirection: 'row', alignItems: 'baseline', borderBottomWidth: 2, borderBottomColor: colors.border },
-  amountInput: { flex: 1, fontSize: 34, fontWeight: '800', paddingVertical: 6 },
+  amountInput: {
+    flex: 1,
+    minWidth: 0,
+    width: '100%',
+    fontSize: 34,
+    fontWeight: '800',
+    paddingVertical: 6,
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}),
+  },
   won: { fontSize: 22, fontWeight: '700' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
@@ -223,6 +242,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     color: colors.text,
   },
-  deleteBtn: { marginTop: 36, alignItems: 'center', paddingVertical: 14 },
+  error: { marginTop: 8, color: colors.expense, fontSize: 13 },
+  deleteBtn: { marginTop: 36, alignItems: 'center', paddingVertical: 14, borderRadius: 12 },
   deleteText: { color: colors.expense, fontSize: 15, fontWeight: '600' },
 });
