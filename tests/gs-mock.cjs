@@ -52,6 +52,13 @@ class Range {
     delete this.sh.formulas[`${this.r},${this.c}`];
     return this;
   }
+  setFormula(f) {
+    // 숫자 계산식만 계산 (테스트용)
+    if (!/^=[\d+\-*/().\s]+$/.test(f)) throw new Error('mock: 숫자 계산식만 지원 ' + f);
+    this.sh.set(this.r, this.c, Function('return (' + f.slice(1) + ')')());
+    this.sh.formulas[`${this.r},${this.c}`] = f;
+    return this;
+  }
   clearContent() { this.each((r, c) => this.sh.set(r, c, '')); return this; }
   insertCells() {
     const last = this.sh.getLastRow();

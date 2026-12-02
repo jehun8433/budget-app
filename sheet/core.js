@@ -473,6 +473,8 @@ var LEDGER_TABLES = {
   transfer: { sheet: 'asset', headers: ['월', '이체자', '이체금액', '이체일자', '비고'], keys: ['month', 'who', 'amount', 'date', 'note'] },
   event: { sheet: 'event', headers: ['구분', '관계', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'relation', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
   parent: { sheet: 'event', headers: ['구분', '성함', '대분류', '소분류', '금액', '일자', 'Remark'], keys: ['kind', 'name', 'major', 'minor', 'amount', 'date', 'remark'] },
+  // 지출내역 탭 A~H열: 상품권으로 산 것
+  voucher: { sheet: 'ledger', headers: ['월', '대분류', '소분류', '내용', '금액', '결제일자', '사용자', '상품권명'], keys: ['month', 'major', 'minor', 'memo', 'amount', 'date', 'user', 'brand'] },
 };
 
 function ledgerCell(grid, r, c) {
@@ -510,6 +512,7 @@ function ledgerDateStr(v) {
 function ledgerTable(wb, key, names) {
   var spec = LEDGER_TABLES[key];
   var sheet = names[spec.sheet];
+  if (!sheet) return null;
   var grid = wb.grid(sheet);
   if (!grid) return null;
   var h = ledgerFindHeader(grid, spec.headers);
@@ -650,6 +653,27 @@ function ledgerAssetSet(wb, names, row, col, value, expectName) {
   return { row: row, action: 'update', newMonth: false };
 }
 
+/**
+ * 잔액 칸에 금액 더하기/빼기. 지금 쓰시는 방식처럼 수식 뒤에 덧붙여 내역이 남게 함
+ *   505000 → =505000-30000,  =505000+82820 → =505000+82820-30000,  '-' → =30000
+ */
+function ledgerAssetAdjust(wb, names, row, col, delta, expectName) {
+  var as = ledgerAssets(wb, names);
+  var item = as && as.items.filter(function (x) { return x.row === row; })[0];
+  if (!item || item.name !== expectName) throw new Error('그 사이 시트 내용이 바뀌었어요. 새로고침 후 다시 해 주세요.');
+  var cell = item.values.filter(function (v) { return v.col === col; })[0];
+  if (!cell) throw new Error('바꿀 수 없는 칸이에요');
+  if (!cell.editable) throw new Error('이 칸은 시트 수식으로 자동 계산돼서 바꿀 수 없어요');
+  var d = Math.round(Number(delta));
+  if (!d) throw new Error('금액을 적어 주세요');
+  var f = ledgerStr((wb.formulas(as.sheet) || [])[row - 1] ? wb.formulas(as.sheet)[row - 1][col - 1] : '');
+  var base = f ? f.slice(1) : cell.value !== null ? String(cell.value) : '';
+  var part = (d < 0 ? '-' : '+') + Math.abs(d);
+  var next = base ? '=' + base + part : '=' + (d < 0 ? '-' : '') + Math.abs(d);
+  wb.writeFormula(as.sheet, row, col, next);
+  return { row: row, action: 'update', newMonth: false };
+}
+
 /** 경조사 탭의 [양가 부모님 용돈 기준] 표 */
 function ledgerParentBudget(wb, names) {
   var g = wb.grid(names.event);
@@ -706,6 +730,7 @@ function ledgerExtras(wb, names) {
   var transfer = ledgerTable(wb, 'transfer', names);
   var event = ledgerTable(wb, 'event', names);
   var parent = ledgerTable(wb, 'parent', names);
+  var voucher = ledgerTable(wb, 'voucher', names);
   var uniq = function (list, key) {
     var out = [];
     list.forEach(function (x) {
@@ -716,6 +741,7 @@ function ledgerExtras(wb, names) {
   return {
     income: income ? { rows: income.rows, majors: uniq(income.rows, 'major') } : null,
     transfers: transfer ? transfer.rows : null,
+    vouchers: voucher ? voucher.rows : null,
     assets: ledgerAssets(wb, names),
     events: event || parent
       ? {
@@ -747,6 +773,7 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerTableUpdate: ledgerTableUpdate,
     ledgerTableDelete: ledgerTableDelete,
     ledgerAssetSet: ledgerAssetSet,
+    ledgerAssetAdjust: ledgerAssetAdjust,
     ledgerPlanDeductions: ledgerPlanDeductions,
   };
 }

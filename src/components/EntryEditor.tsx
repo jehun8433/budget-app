@@ -11,8 +11,10 @@ import Keypad, { QuickAdd } from '../ui/Keypad';
 import CategoryIcon from '../ui/CategoryIcon';
 import CalendarSheet from '../ui/CalendarSheet';
 import Sheet from '../ui/Sheet';
+import DeductSheet from './DeductSheet';
+import { walletForMethod, type Wallet } from '../wallet';
 import { useLedger } from '../state/ledger';
-import type { LedgerData, SheetRow } from '../types';
+import type { BatchOp, LedgerData, SheetRow } from '../types';
 import { formatDayLabel, formatWon, tag, toDateString } from '../utils';
 import { colors, font, radius } from '../theme';
 
@@ -57,7 +59,7 @@ function TopBar({ title, onBack }: { title?: string; onBack?: () => void }) {
 
 const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {};
 
-export default function EntryEditor({ row, switcher }: { row: SheetRow | null; switcher?: ReactNode }) {
+export default function EntryEditor({ row, switcher, presetMethod }: { row: SheetRow | null; switcher?: ReactNode; presetMethod?: string }) {
   const L = useLedger();
   const data = L.data!;
   const me = L.config.me;
@@ -82,6 +84,11 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
     const c = data.categories[0];
     const major = recent?.major ?? c?.major ?? '';
     const minor = recent?.minor ?? c?.minors[0] ?? '';
+    if (presetMethod) {
+      // 지갑에서 '사용 기록'으로 들어온 경우: 결제수단 고정, 결제자는 지난번 그 수단을 쓴 사람(공용이면 '-')
+      const last = data.months.flatMap((b) => b.rows).find((r) => r.method === presetMethod && r.amount !== null);
+      return { date: today, major: last?.major ?? major, minor: last?.minor ?? minor, amount: 0, memo: '', payer: last?.payer ?? me ?? '', method: presetMethod };
+    }
     const p = me || data.payers[0] || '';
     return { date: today, major, minor, amount: 0, memo: '', payer: p, method: guessMethod(data, p, minor) };
   });
@@ -100,9 +107,11 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [deductFor, setDeductFor] = useState<Wallet | null>(null);
+  const [methodTouchedInit] = useState(!!presetMethod);
 
   const suggest = (p: string, m: string) => {
-    if (mode === 'new' && !methodTouched) setMethod(guessMethod(data, p, m));
+    if (mode === 'new' && !methodTouched && !methodTouchedInit) setMethod(guessMethod(data, p, m));
   };
   const setPayer = (p: string) => {
     setPayerState(p);
@@ -142,10 +151,27 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
     return `'${minor}' 아래에 새 줄로 넣을게요`;
   }, [mode, date, data, major, minor, payer, method]);
 
+  // 새로 쓰거나 빈칸을 채울 때 지역화폐로 결제했으면 지갑 잔액에서도 뺄지 먼저 물어봄
   const save = async () => {
     setError('');
     if (mode !== 'edit' && !amount) return setError('금액을 입력해 주세요');
     if (!major || !minor) return setError('분류를 골라 주세요');
+    const w = mode !== 'edit' ? walletForMethod(data, method) : null;
+    if (w) return setDeductFor(w);
+    await saveNow();
+  };
+
+  const saveWithDeduct = async (col: number | null) => {
+    if (!deductFor || col === null) return saveNow(true);
+    const first: BatchOp =
+      mode === 'new'
+        ? { action: 'add', entry: { date, major, minor, memo: memo.trim(), amount, payer, method } }
+        : { action: 'update', row: row!.row, expect: { major: row!.major, minor: row!.minor, memo: row!.memo }, fields: { memo: sheetMemo, amount, date, payer, method } };
+    await L.batch([first, { action: 'asset.adjust', row: deductFor.item.row, col, delta: -amount, name: deductFor.item.name }], `${minor} 기록 · ${deductFor.label} 잔액에서 ${formatWon(amount)} 뺐어요`);
+    close();
+  };
+
+  const saveNow = async (rethrow = false) => {
     setSaving(true);
     try {
       if (mode === 'new') await L.add({ date, major, minor, memo: memo.trim(), amount, payer, method });
@@ -155,6 +181,7 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
     } catch (e: any) {
       setError(e?.message || '저장하지 못했어요');
       setSaving(false);
+      if (rethrow) throw e;
     }
   };
 
@@ -357,6 +384,7 @@ export default function EntryEditor({ row, switcher }: { row: SheetRow | null; s
       </KeyboardAvoidingView>
 
       <CalendarSheet visible={calOpen} value={date} onClose={() => setCalOpen(false)} onPick={setDate} />
+      <DeductSheet wallet={deductFor} amount={amount} onClose={() => setDeductFor(null)} onDecide={saveWithDeduct} />
       <Sheet visible={confirmDelete} onClose={() => setConfirmDelete(false)} title="이 줄을 삭제할까요?">
         <Txt v="body" color={colors.text2} style={{ marginBottom: 20 }}>
           {"시트에서 이 줄이 지워지고 아래 줄이 위로 올라와요.\n금액만 지우려면 '금액만 비우기'를 쓰세요."}

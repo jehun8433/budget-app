@@ -159,8 +159,9 @@ export function demoWorkbook(): Record<string, Grid> {
     ['청약', 6200000, 4100000, '은행'],
     ['청년도약계좌', '-', 9600000, '국민'],
     ['비상금', 1500000, '-', '경남'],
-    ['지역화폐', 120000, 380000, '지역화폐'],
-    ['상품권', 300000, 150000, '백화점'],
+    ['경기지역화폐', 120000, 380000, '경기지역화폐'],
+    ['상품권', 300000, '-', '현대'],
+    ['상품권', '-', 250000, '신세계'],
   ];
   items.forEach(([name, x, y, place, f], i) => {
     a.put(6 + i, G, name);
@@ -168,7 +169,7 @@ export function demoWorkbook(): Record<string, Grid> {
     a.put(6 + i, G + 2, y);
     a.put(6 + i, G + 3, place);
   });
-  a.put(16, G, '*분기별 업데이트(수익+)');
+  a.put(17, G, '*분기별 업데이트(수익+)');
   a.put(19, G, '**총대출**');
   a.put(19, G + 2, 350000000, '=sum(I20:I21)');
   a.put(20, G, '회사대출');
@@ -197,7 +198,7 @@ export function demoWorkbook(): Record<string, Grid> {
   const tr: [number, string, number, string, string][] = [
     [11, '서연', 1150000, '2026-11-14', '10월 정산'],
     [11, '민준', -120000, '2026-11-03', '10월 정산'],
-    [12, '서연', -300000, '2026-12-01', '지역화폐 충전'],
+    [12, '서연', -300000, '2026-12-01', '경기화폐(12월)'],
   ];
   tr.forEach((r, i) => r.forEach((v, j) => a.put(3 + i, 21 + j, v)));
 
@@ -232,7 +233,17 @@ export function demoWorkbook(): Record<string, Grid> {
     ] as [string, number, number | string][]
   ).forEach((r, i) => r.forEach((v, j) => e.put(3 + i, 18 + j, v)));
 
-  return { 자금현황: fill(a), 경조사: fill(e) };
+  // 지출내역 탭 A~H열: 상품권으로 산 것
+  const v = grid();
+  ['월', '대분류', '소분류', '내용', '금액', '결제일자', '사용자', '상품권명'].forEach((h, i) => v.put(2, 1 + i, h));
+  const vs: unknown[][] = [
+    [10, '쇼핑', '의류', '바지(무신사)', 91900, '2026-10-04', '민준', '신세계'],
+    [11, '생활비', '식비', '이마트', 154220, '2026-11-07', '공동', '신세계'],
+    [11, '쇼핑', '신발', '운동화', 109000, '2026-11-11', '서연', '현대'],
+  ];
+  vs.forEach((r, i) => r.forEach((x, j) => v.put(3 + i, 1 + j, x)));
+
+  return { 자금현황: fill(a), 경조사: fill(e), 지출내역: fill(v) };
 }
 
 export const demoDeductions = [

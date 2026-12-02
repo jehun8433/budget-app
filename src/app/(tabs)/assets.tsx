@@ -1,83 +1,17 @@
 import { useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import Txt from '../../ui/Txt';
+import AssetEditSheet from '../../components/AssetEditSheet';
 import Pressy from '../../ui/Pressy';
-import Sheet from '../../ui/Sheet';
-import Field from '../../ui/Field';
-import Button from '../../ui/Button';
 import { useLedger } from '../../state/ledger';
 import { shortWon } from '../../selectors';
 import type { AssetItem } from '../../types';
 import { formatWon } from '../../utils';
 import { colors, radius } from '../../theme';
 
-const QUASI = /상품권|쿠폰|지역화폐|페이/; // 총자금 합계에서 빠지는 상품권·지역화폐 류
-
-function EditSheet({ item, people, onClose }: { item: AssetItem | null; people: string[]; onClose: () => void }) {
-  return (
-    <Sheet visible={!!item} onClose={onClose} title={item ? item.name : ''}>
-      {item && <EditBody key={item.row} item={item} people={people} onClose={onClose} />}
-    </Sheet>
-  );
-}
-
-function EditBody({ item, people, onClose }: { item: AssetItem; people: string[]; onClose: () => void }) {
-  const L = useLedger();
-  const [vals, setVals] = useState(item.values.map((v) => (v.value === null ? '' : String(v.value))));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const save = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      for (let i = 0; i < item.values.length; i++) {
-        const cell = item.values[i];
-        if (!cell.editable) continue;
-        const next = vals[i] === '' ? null : Number(vals[i]);
-        if (next === cell.value) continue;
-        await L.setAsset(item.row, cell.col, next, item.name);
-      }
-      L.showToast(`${item.name} 금액을 고쳤어요`);
-      onClose();
-    } catch (e: any) {
-      setError(e?.message || '저장하지 못했어요');
-      setBusy(false);
-    }
-  };
-  return (
-    <View style={{ gap: 14 }}>
-      {!!item.place && (
-        <Txt v="label" color={colors.text3}>
-          {item.place}
-        </Txt>
-      )}
-      {item.values.map((cell, i) =>
-        cell.editable ? (
-          <Field key={i} label={people[i] || `${i + 1}`} money value={vals[i]} onChangeText={(t) => setVals((v) => v.map((x, j) => (j === i ? t : x)))} placeholder="없으면 비워 두세요" />
-        ) : (
-          <View key={i} style={styles.locked}>
-            <Txt v="label" weight="600" color={colors.text2}>
-              {people[i]}
-            </Txt>
-            <Txt v="body" weight="700" num>
-              {cell.value === null ? '-' : formatWon(cell.value)}
-            </Txt>
-            <Txt v="caption" color={colors.text3}>
-              시트 수식으로 자동 계산돼요 (예: 공동저축 = 토스 이체 합계)
-            </Txt>
-          </View>
-        ),
-      )}
-      {!!error && (
-        <Txt v="label" color={colors.red}>
-          {error}
-        </Txt>
-      )}
-      <Button title="저장" onPress={save} loading={busy} disabled={!item.values.some((v) => v.editable)} />
-    </View>
-  );
-}
+import { QUASI } from '../../wallet';
 
 const itemSum = (i: AssetItem) => i.values.reduce((s, v) => s + (v.value ?? 0), 0);
 
@@ -194,9 +128,16 @@ export default function Assets() {
 
         {quasi.length > 0 && (
           <View style={styles.card}>
-            <Txt v="subhead" weight="700">
-              상품권 · 지역화폐
-            </Txt>
+            <View style={styles.between}>
+              <Txt v="subhead" weight="700">
+                상품권 · 지역화폐
+              </Txt>
+              <Pressy onPress={() => router.push('/wallet')} hitSlop={8}>
+                <Txt v="label" weight="700" color={colors.primary}>
+                  지갑에서 관리 ›
+                </Txt>
+              </Pressy>
+            </View>
             <Txt v="caption" color={colors.text3} style={{ marginTop: 2 }}>
               합계 {formatWon(quasi.reduce((s, i) => s + itemSum(i), 0))}
             </Txt>
@@ -241,7 +182,7 @@ export default function Assets() {
           총자금은 시트 수식으로 계산돼요 · 분기마다 금액을 고쳐 주세요
         </Txt>
       </ScrollView>
-      <EditSheet item={edit} people={a.people} onClose={() => setEdit(null)} />
+      <AssetEditSheet item={edit} people={a.people} onClose={() => setEdit(null)} />
     </SafeAreaView>
   );
 }

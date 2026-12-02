@@ -26,25 +26,48 @@ function handlePost_(e) {
     try {
       var ctx = context_();
       var result;
-      if (body.action === 'add') result = ledgerAdd(ctx.adapter, body.entry);
-      else if (body.action === 'update') result = ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
-      else if (body.action === 'delete') result = ledgerDelete(ctx.adapter, body.row, body.expect);
-      else if (body.action === 'table.add') result = ledgerTableAdd(workbook_(), tabNames_(), body.table, body.record);
-      else if (body.action === 'table.update') result = ledgerTableUpdate(workbook_(), tabNames_(), body.table, body.row, body.expect, body.record);
-      else if (body.action === 'table.delete') result = ledgerTableDelete(workbook_(), tabNames_(), body.table, body.row, body.expect);
-      else if (body.action === 'asset.set') result = ledgerAssetSet(workbook_(), tabNames_(), body.row, body.col, body.value, body.name);
-      else if (body.action === 'settings') {
-        var sh = settingsSheet_(ctx);
-        writeSettings_(sh, ledgerSettingsApply(readSettings_(sh, ctx), body.change));
-        result = { row: 0, action: 'settings', newMonth: false };
-      }
-      else throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
+      if (body.action === 'batch') {
+        // 여러 작업을 한 번에 (예: 지출 기록 + 지역화폐 잔액 빼기)
+        (body.ops || []).forEach(function (op, i) {
+          var r = runAction_(ctx, op);
+          if (i === 0) result = r;
+        });
+      } else result = runAction_(ctx, body);
       SpreadsheetApp.flush();
       return { result: result, data: loadData_() };
     } finally {
       lock.releaseLock();
     }
   });
+}
+
+function runAction_(ctx, body) {
+  var wb = workbook_();
+  var names = tabNames_(ctx);
+  switch (body.action) {
+    case 'add':
+      return ledgerAdd(ctx.adapter, body.entry);
+    case 'update':
+      return ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
+    case 'delete':
+      return ledgerDelete(ctx.adapter, body.row, body.expect);
+    case 'table.add':
+      return ledgerTableAdd(wb, names, body.table, body.record);
+    case 'table.update':
+      return ledgerTableUpdate(wb, names, body.table, body.row, body.expect, body.record);
+    case 'table.delete':
+      return ledgerTableDelete(wb, names, body.table, body.row, body.expect);
+    case 'asset.set':
+      return ledgerAssetSet(wb, names, body.row, body.col, body.value, body.name);
+    case 'asset.adjust':
+      return ledgerAssetAdjust(wb, names, body.row, body.col, body.delta, body.name);
+    case 'settings':
+      var sh = settingsSheet_(ctx);
+      writeSettings_(sh, ledgerSettingsApply(readSettings_(sh, ctx), body.change));
+      return { row: 0, action: 'settings', newMonth: false };
+    default:
+      throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
+  }
 }
 
 /* ===== PIN 잠금 =====
@@ -98,11 +121,12 @@ function loadData_() {
   var ctx = context_();
   var rows = ledgerParse(ctx.adapter.read());
   var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows), ctx));
-  var extras = ledgerExtras(workbook_(), tabNames_());
+  var extras = ledgerExtras(workbook_(), tabNames_(ctx));
   d.income = extras.income;
   d.transfers = extras.transfers;
   d.assets = extras.assets;
   d.events = extras.events;
+  d.vouchers = extras.vouchers;
   d.logicVersion = LEDGER_LOGIC_VERSION;
   d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
   d.sheetName = ctx.name;
@@ -110,11 +134,12 @@ function loadData_() {
 }
 
 /* ===== 워크북 어댑터 (수입·이체·자금현황·경조사 탭) ===== */
-function tabNames_() {
+function tabNames_(ctx) {
   var props = PropertiesService.getScriptProperties();
   return {
     asset: String(props.getProperty('ASSET_SHEET') || '자금현황').trim(),
     event: String(props.getProperty('EVENT_SHEET') || '경조사').trim(),
+    ledger: (ctx || context_()).name, // 지출내역 탭 (A~H열 상품권 사용 표)
   };
 }
 
@@ -151,6 +176,10 @@ function workbook_() {
       if (v === null || v === undefined) v = '';
       if (typeof v === 'string' && /^[=+@]/.test(v)) v = "'" + v;
       ss.getSheetByName(name).getRange(r, c).setValue(v);
+      delete cache[name];
+    },
+    writeFormula: function (name, r, c, f) {
+      ss.getSheetByName(name).getRange(r, c).setFormula(f);
       delete cache[name];
     },
     deleteCells: function (name, r, c, nr, nc) {

@@ -31,7 +31,27 @@ export interface LedgerData {
   transfers?: TransferRow[] | null; // 자금현황 탭 [토스 모임통장 이체]
   assets?: AssetInfo | null; // 자금현황 탭 [자금현황]
   events?: EventsInfo | null; // 경조사 탭
+  vouchers?: VoucherRow[] | null; // 지출내역 탭 A~H열: 상품권으로 산 것
 }
+
+export interface VoucherRow {
+  row: number;
+  month: number | null;
+  major: string;
+  minor: string;
+  memo: string;
+  amount: number | null;
+  date: string;
+  user: string; // 공동 / 사람 이름
+  brand: string; // 상품권명 (신세계, 현대 …)
+}
+
+/** 한 번에 보내는 작업 (예: 지출 기록 + 잔액 빼기) */
+export type BatchOp =
+  | { action: 'add'; entry: NewEntry }
+  | { action: 'update'; row: number; expect: RowExpect; fields: RowFields }
+  | { action: 'table.add'; table: TableKey; record: Record<string, unknown> }
+  | { action: 'asset.adjust'; row: number; col: number; delta: number; name: string };
 
 export interface Budget {
   major: string;
@@ -110,7 +130,7 @@ export interface EventsInfo {
   budget: { people: string[]; rows: { label: string; values: (number | null)[] }[] } | null;
 }
 
-export type TableKey = 'income' | 'transfer' | 'event' | 'parent';
+export type TableKey = 'income' | 'transfer' | 'event' | 'parent' | 'voucher';
 
 export type ListKind = 'category' | 'payer' | 'method' | 'deduction' | 'budget';
 

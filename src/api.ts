@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
 import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
-import type { LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
+import type { BatchOp, LedgerData, NewEntry, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -19,6 +19,7 @@ export interface Backend {
   tableUpdate(table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>): Promise<SaveResponse>;
   tableDelete(table: TableKey, row: number, expect: Record<string, unknown>): Promise<SaveResponse>;
   assetSet(row: number, col: number, value: number | null, name: string): Promise<SaveResponse>;
+  batch(ops: BatchOp[]): Promise<SaveResponse>; // 결과는 첫 작업 기준
 }
 
 export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | '';
@@ -80,6 +81,7 @@ export function sheetBackend(url: string, pin: string): Backend {
     tableUpdate: (table, row, expect, record) => save({ action: 'table.update', table, row, expect, record }),
     tableDelete: (table, row, expect) => save({ action: 'table.delete', table, row, expect }),
     assetSet: (row, col, value, name) => save({ action: 'asset.set', row, col, value, name }),
+    batch: (ops) => save({ action: 'batch', ops }),
   };
 }
 
@@ -96,6 +98,14 @@ export function memoryWorkbook(sheets: Record<string, { values: unknown[][]; for
       }
       sh.values[r - 1][c - 1] = v;
       sh.formulas[r - 1][c - 1] = '';
+    },
+    writeFormula: (n, r, c, f) => {
+      const sh = sheets[n];
+      if (!/^=[\d+\-\s]+$/.test(f)) throw new Error('체험 모드는 숫자 계산식만 지원해요');
+      // 숫자 더하기·빼기만 계산
+      const value = (f.slice(1).match(/[+-]?\s*\d+/g) ?? []).reduce((s2, t) => s2 + Number(t.replace(/\s/g, '')), 0);
+      sh.values[r - 1][c - 1] = value;
+      sh.formulas[r - 1][c - 1] = f;
     },
     deleteCells: (n, r, c, _nr, nc) => {
       const sh = sheets[n];
@@ -132,7 +142,7 @@ export function demoBackend(): Backend {
   const adapter = memoryAdapter(demoRows());
   let settings: core.Settings = demoSettings();
   const wb = memoryWorkbook(demoWorkbook());
-  const names = { asset: '자금현황', event: '경조사' };
+  const names = { asset: '자금현황', event: '경조사', ledger: '지출내역' };
   const data = (): LedgerData => {
     const d = core.ledgerData(core.ledgerParse(adapter.read()), 13, settings);
     const x = core.ledgerExtras(wb, names);
@@ -164,5 +174,21 @@ export function demoBackend(): Backend {
     tableUpdate: (table, row, expect, record) => wrap(() => core.ledgerTableUpdate(wb, names, table, row, expect, record)),
     tableDelete: (table, row, expect) => wrap(() => core.ledgerTableDelete(wb, names, table, row, expect)),
     assetSet: (row, col, value, name) => wrap(() => core.ledgerAssetSet(wb, names, row, col, value, name)),
+    batch: (ops) =>
+      wrap(() => {
+        const results = ops.map((op) => {
+          switch (op.action) {
+            case 'add':
+              return core.ledgerAdd(adapter, op.entry);
+            case 'update':
+              return core.ledgerUpdate(adapter, op.row, op.expect, op.fields);
+            case 'table.add':
+              return core.ledgerTableAdd(wb, names, op.table, op.record);
+            case 'asset.adjust':
+              return core.ledgerAssetAdjust(wb, names, op.row, op.col, op.delta, op.name);
+          }
+        });
+        return results[0];
+      }),
   };
 }

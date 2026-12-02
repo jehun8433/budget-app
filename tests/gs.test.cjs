@@ -38,6 +38,9 @@ function makeSheet() {
     ['월저축'],
   ];
   plan.forEach((r, i) => r.forEach((v, j) => v !== '' && sh.set(15 + i, T + j, v)));
+  // 상품권으로 산 것 (A~H열, 20행부터)
+  ['월', '대분류', '소분류', '내용', '금액', '결제일자', '사용자', '상품권명'].forEach((h, i) => sh.set(20, 1 + i, h));
+  [11, '쇼핑', '의류', '바지', 90000, d('2026-11-04'), '민준', '신세계'].forEach((v, i) => sh.set(21, 1 + i, v));
   return sh;
 }
 
@@ -253,6 +256,45 @@ test('예산: 한 번에 만들기 · 고치기 · 빼기, 앱설정 L~N열에 �
   assert.equal(r.data.budgets.length, 2);
   assert.ok(r.data.deductions.length > 0, '정산 차감 항목은 그대로');
   assert.equal(post({ pin: '1234', action: 'settings', change: { op: 'add', kind: 'budget', major: '생활비', amount: 0 } }).ok, false);
+});
+
+test('상품권 사용 표(A~H)를 읽고 추가한다', () => {
+  let r = call({ action: 'data' });
+  assert.equal(r.data.vouchers.length, 1);
+  assert.equal(r.data.vouchers[0].brand, '신세계');
+  r = call({ action: 'table.add', table: 'voucher', record: { month: 12, major: '생활비', minor: '식비', memo: '이마트', amount: 50000, date: '2026-12-02', user: '공동', brand: '현대' } });
+  assert.equal(r.result.row, 22);
+  assert.equal(r.data.vouchers.length, 2);
+  assert.equal(sh.get(22, 8), '현대');
+});
+
+test('잔액 칸 더하기·빼기: 수식 뒤에 덧붙여 내역이 남는다', () => {
+  // 주식 민준 '=15000000+5000000' → '-30000' 덧붙임
+  let r = call({ action: 'asset.adjust', row: 7, col: 8, delta: -30000, name: '주식' });
+  assert.equal(assetSh.formulas['7,8'], '=15000000+5000000-30000');
+  assert.equal(assetSh.get(7, 8), 19970000);
+  // 숫자만 있던 칸 → 수식으로
+  r = call({ action: 'asset.adjust', row: 7, col: 9, delta: 500000, name: '주식' });
+  assert.equal(assetSh.formulas['7,9'], '=27000000+500000');
+  // '-' 칸
+  call({ action: 'asset.adjust', row: 8, col: 8, delta: 30000, name: '청약' });
+  assert.equal(assetSh.formulas['8,8'], '=30000');
+  // 다른 칸을 참조하는 수식은 거절
+  assert.equal(post({ pin: '1234', action: 'asset.adjust', row: 6, col: 8, delta: -1, name: '공동저축' }).ok, false);
+  assert.equal(r.data.assets.items[1].values[1].value, 27500000);
+});
+
+test('한 번에 여러 작업 (상품권 사용 기록 + 잔액 빼기)', () => {
+  const r = call({
+    action: 'batch',
+    ops: [
+      { action: 'table.add', table: 'voucher', record: { month: 12, major: '쇼핑', minor: '신발', memo: '운동화', amount: 100000, date: '2026-12-03', user: '서연', brand: '현대' } },
+      { action: 'asset.adjust', row: 7, col: 9, delta: -100000, name: '주식' },
+    ],
+  });
+  assert.equal(r.result.row, 23, '첫 작업 결과');
+  assert.equal(r.data.vouchers.length, 3);
+  assert.equal(assetSh.formulas['7,9'], '=27000000+500000-100000');
 });
 
 test('불러오기 코드: 최신 기능을 받아 실행하고 10분 동안 재사용', () => {

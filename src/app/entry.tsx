@@ -10,7 +10,7 @@ type Kind = 'expense' | 'income';
 
 export default function EntryRoute() {
   const { data } = useLedger();
-  const params = useLocalSearchParams<{ type?: string }>();
+  const params = useLocalSearchParams<{ type?: string; method?: string }>();
   const [kind, setKind] = useState<Kind>(params.type === 'income' ? 'income' : 'expense');
   if (!data) return <Redirect href="/" />;
   const switcher = (
@@ -25,5 +25,5 @@ export default function EntryRoute() {
       />
     </View>
   );
-  return kind === 'income' ? <IncomeEditor key="income" row={null} switcher={switcher} /> : <EntryEditor key="expense" row={null} switcher={switcher} />;
+  return kind === 'income' ? <IncomeEditor key="income" row={null} switcher={switcher} /> : <EntryEditor key="expense" row={null} switcher={switcher} presetMethod={params.method} />;
 }
