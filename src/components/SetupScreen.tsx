@@ -33,9 +33,16 @@ export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCanc
   const [error, setError] = useState('');
 
   const connect = async () => {
-    const u = url.trim();
+    let u = url.trim();
+    // 초대 링크(…#connect=시트주소)를 붙여넣어도 시트 주소만 꺼내서 연결
+    const m = u.match(/connect=([^&\s]+)/);
+    if (m) {
+      try {
+        u = decodeURIComponent(m[1]);
+      } catch {}
+    }
     if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(u)) {
-      setError('https://script.google.com/macros/s/…/exec 형태의 주소를 붙여넣어 주세요');
+      setError('시트 주소(https://script.google.com/macros/s/…/exec)나 초대 링크를 붙여넣어 주세요');
       return;
     }
     if (!pin.trim()) {
@@ -84,7 +91,7 @@ export default function SetupScreen({ initialUrl = '', onConnect, onDemo, onCanc
           setUrl(t);
           setError('');
         }}
-        placeholder="https://script.google.com/macros/s/…/exec"
+        placeholder="시트 주소 또는 초대 링크 붙여넣기"
         placeholderTextColor={colors.faint}
         autoCapitalize="none"
         autoCorrect={false}
