@@ -166,7 +166,7 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
     const first: BatchOp =
       mode === 'new'
         ? { action: 'add', entry: { date, major, minor, memo: memo.trim(), amount, payer, method } }
-        : { action: 'update', row: row!.row, expect: { major: row!.major, minor: row!.minor, memo: row!.memo }, fields: { memo: sheetMemo, amount, date, payer, method } };
+        : { action: 'update', row: row!.row, sheet: row!.sheet, expect: { major: row!.major, minor: row!.minor, memo: row!.memo }, fields: { memo: sheetMemo, amount, date, payer, method } };
     await L.batch([first, { action: 'asset.adjust', row: deductFor.item.row, col, delta: -amount, name: deductFor.item.name }], `${minor} 기록 · ${deductFor.label} 잔액에서 ${formatWon(amount)} 뺐어요`);
     close();
   };

@@ -21,8 +21,9 @@ interface Ledger {
   remove: (r: SheetRow) => Promise<void>;
   changeSettings: (c: SettingsChange) => Promise<void>;
   addRecord: (table: TableKey, record: Record<string, unknown>, toast: string) => Promise<void>;
-  updateRecord: (table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>, toast: string) => Promise<void>;
-  deleteRecord: (table: TableKey, row: number, expect: Record<string, unknown>, toast: string) => Promise<void>;
+  updateRecord: (table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>, toast: string, sheet?: string) => Promise<void>;
+  deleteRecord: (table: TableKey, row: number, expect: Record<string, unknown>, toast: string, sheet?: string) => Promise<void>;
+  newYear: (year: number) => Promise<void>;
   setAsset: (row: number, col: number, value: number | null, name: string) => Promise<void>;
   batch: (ops: BatchOp[], toast: string) => Promise<void>;
   connect: (url: string, pin: string) => Promise<void>;
@@ -69,7 +70,8 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [blocker, setBlocker] = useState<LedgerError | null>(null);
-  const [monthIdx, setMonthIdx] = useState(0);
+  // 고른 달은 '몇 번째'가 아니라 연·월로 기억 (새 달·새 연도 탭이 위에 생겨도 그대로)
+  const [monthKey, setMonthKey] = useState<number | null>(null);
   const [toast, setToast] = useState('');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -168,16 +170,16 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
 
   const add = useCallback(
     async (e: NewEntry) => {
-      const res = await run(() => backend!.add(e), e.minor);
+      await run(() => backend!.add(e), e.minor);
       const [y, m] = e.date.split('-').map(Number);
-      setMonthIdx(Math.max(0, res.data.months.findIndex((b) => b.year === y && b.month === m)));
+      setMonthKey(y * 12 + m);
     },
     [backend, run],
   );
   const update = useCallback(
     async (r: SheetRow, f: RowFields) => {
       await run(async () => {
-        const res = await backend!.update(r.row, expectOf(r), f);
+        const res = await backend!.update(r.row, expectOf(r), f, r.sheet);
         if (r.amount === null && f.amount) res.result = { ...res.result, action: 'fill' };
         return res;
       }, r.minor);
@@ -215,21 +217,31 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   );
   const addRecord = useCallback((t: TableKey, rec: Record<string, unknown>, msg: string) => plain(() => backend!.tableAdd(t, rec), msg), [backend, plain]);
   const updateRecord = useCallback(
-    (t: TableKey, row: number, ex: Record<string, unknown>, rec: Record<string, unknown>, msg: string) => plain(() => backend!.tableUpdate(t, row, ex, rec), msg),
+    (t: TableKey, row: number, ex: Record<string, unknown>, rec: Record<string, unknown>, msg: string, sheet?: string) =>
+      plain(() => backend!.tableUpdate(t, row, ex, rec, sheet), msg),
     [backend, plain],
   );
-  const deleteRecord = useCallback((t: TableKey, row: number, ex: Record<string, unknown>, msg: string) => plain(() => backend!.tableDelete(t, row, ex), msg), [backend, plain]);
+  const deleteRecord = useCallback(
+    (t: TableKey, row: number, ex: Record<string, unknown>, msg: string, sheet?: string) => plain(() => backend!.tableDelete(t, row, ex, sheet), msg),
+    [backend, plain],
+  );
+  const newYear = useCallback(
+    async (year: number) => {
+      await plain(() => backend!.newYear(year), `${year} 지출내역 탭을 만들고 1월 고정 항목을 넣었어요`);
+    },
+    [backend, plain],
+  );
   const batch = useCallback(
     async (ops: BatchOp[], msg: string) => {
       await plain(() => backend!.batch(ops), msg);
       const first = ops[0];
-      if (first?.action === 'add') setMonthIdx(0);
+      if (first?.action === 'add') setMonthKey(Number(first.entry.date.slice(0, 4)) * 12 + Number(first.entry.date.slice(5, 7)));
     },
     [backend, plain],
   );
   const setAsset = useCallback((row: number, col: number, v: number | null, name: string) => plain(() => backend!.assetSet(row, col, v, name), ''), [backend, plain]);
 
-  const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r)), r.minor)), [backend, run]);
+  const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r), r.sheet), r.minor)), [backend, run]);
 
   const connect = useCallback(
     async (url: string, pin: string) => {
@@ -238,7 +250,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       await updateConfig({ ...config, mode: 'sheet', url, pin });
       setBlocker(null);
       setData(null);
-      setMonthIdx(0);
+      setMonthKey(null);
       setBackend(b);
     },
     [config, updateConfig],
@@ -247,7 +259,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     await updateConfig({ ...config, mode: 'demo' });
     setBlocker(null);
     setData(null);
-    setMonthIdx(0);
+    setMonthKey(null);
     setBackend(demoBackend());
   }, [config, updateConfig]);
   const disconnect = useCallback(async () => {
@@ -277,22 +289,49 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   }, [config, updateConfig]);
   const setMe = useCallback(async (me: string) => updateConfig({ ...config, me }), [config, updateConfig]);
 
-  const month = data?.months[monthIdx] ?? null;
+  // 고른 달 → 없으면 이번 달(달력) → 없으면 가장 최근 달
+  const months = data?.months ?? [];
+  const today = new Date();
+  const keyOf = (b: MonthBlock) => b.year * 12 + b.month;
+  let monthIdx = monthKey === null ? -1 : months.findIndex((b) => keyOf(b) === monthKey);
+  if (monthIdx < 0) monthIdx = months.findIndex((b) => keyOf(b) === today.getFullYear() * 12 + today.getMonth() + 1);
+  if (monthIdx < 0) monthIdx = 0;
+  const month = months[monthIdx] ?? null;
+  const setMonthIdx = useCallback(
+    (i: number) => {
+      const b = data?.months[i];
+      if (b) setMonthKey(b.year * 12 + b.month);
+    },
+    [data],
+  );
 
   const value = useMemo<Ledger>(
     () => ({
-      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch,
+      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
       connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
     }),
-    [ready, config, backend, data, loading, error, blocker, monthIdx, month, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+    [ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-/** 같은 달 묶음의 행 찾기 (행 번호로) */
-export function findRow(data: LedgerData | null, row: number): SheetRow | null {
+/** 줄 주소: 연도별 탭이 있으니 '행번호@탭이름' */
+export const rowId = (r: { row: number; sheet?: string }) => (r.sheet ? `${r.row}@${r.sheet}` : String(r.row));
+
+const sameId = (r: { row: number; sheet?: string }, id: string) => {
+  const [n, sheet] = id.split('@');
+  return r.row === Number(n) && (!sheet || r.sheet === sheet);
+};
+
+/** 지출 줄 찾기 */
+export function findRow(data: LedgerData | null, id: string): SheetRow | null {
   if (!data) return null;
-  for (const m of data.months) for (const r of m.rows) if (r.row === row) return r;
+  for (const m of data.months) for (const r of m.rows) if (sameId(r, id)) return r;
   return null;
+}
+
+/** 상품권 사용 줄 찾기 */
+export function findVoucher(data: LedgerData | null, id: string) {
+  return (data?.vouchers ?? []).find((v) => sameId(v, id)) ?? null;
 }

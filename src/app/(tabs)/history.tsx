@@ -8,7 +8,7 @@ import Pressy from '../../ui/Pressy';
 import ListRow from '../../ui/ListRow';
 import CategoryIcon from '../../ui/CategoryIcon';
 import Txt from '../../ui/Txt';
-import { useLedger } from '../../state/ledger';
+import { rowId, useLedger } from '../../state/ledger';
 import { byRecent, emptyRows, filledRows, monthIncome, sum } from '../../selectors';
 import type { IncomeRow, SheetRow } from '../../types';
 import { formatWon, parseDate } from '../../utils';
@@ -100,7 +100,7 @@ export default function History() {
       </View>
       <SectionList<SheetRow | IncomeRow, Section>
         sections={sections}
-        keyExtractor={(r) => `${kind}-${r.row}`}
+        keyExtractor={(r) => `${kind}-${rowId(r)}`}
         stickySectionHeadersEnabled={false}
         contentContainerStyle={styles.list}
         refreshControl={<RefreshControl refreshing={L.loading} onRefresh={L.refresh} />}
@@ -149,7 +149,7 @@ export default function History() {
                   </Txt>
                 ) : undefined
               }
-              onPress={() => router.push(`/row/${r.row}`)}
+              onPress={() => router.push(`/row/${encodeURIComponent(rowId(r))}`)}
             />
           );
         }}

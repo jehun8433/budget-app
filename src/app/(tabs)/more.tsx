@@ -10,6 +10,7 @@ import Button from '../../ui/Button';
 import Txt from '../../ui/Txt';
 import ScriptGuide from '../../components/ScriptGuide';
 import InstallSheet from '../../components/InstallSheet';
+import { NewYearSheet, nextYearInfo } from '../../components/NewYear';
 import { installEnv, promptInstall, type InstallEnv } from '../../install';
 import { useLedger } from '../../state/ledger';
 import { APP_URL, inviteLink } from '../../config';
@@ -26,7 +27,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | null;
+type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | 'newyear' | null;
 
 export default function More() {
   const L = useLedger();
@@ -122,6 +123,19 @@ export default function More() {
           </Group>
         )}
 
+        {!!L.data?.ledgerTabs?.length && (
+          <Group title="지출 탭 (연도별)">
+            <ListRow
+              title="쓰고 있는 지출 탭"
+              sub={
+                L.data.ledgerTabs.map((t) => t.name).join(' · ') +
+                (nextYearInfo(L.data)?.unnamed ? ' · 탭 이름에 연도를 넣으면(예: 2026 지출내역) 더 정확해요' : '')
+              }
+            />
+            <ListRow title="새 연도 지출 만들기" sub="최근 탭을 복사해 내역만 비우고 1월 고정 항목을 넣어요" rightText={`${nextYearInfo(L.data)?.year}년`} rightColor={colors.primary} onPress={() => setSheet('newyear')} />
+          </Group>
+        )}
+
         <Group title="연결">
           <ListRow
             title="연결 상태"
@@ -140,6 +154,8 @@ export default function More() {
       </ScrollView>
 
       <InstallSheet env={env} visible={sheet === 'install'} copyUrl={link || APP_URL} onClose={() => setSheet(null)} onCopied={() => L.showToast('주소를 복사했어요. 사파리나 크롬에 붙여넣어 주세요')} />
+
+      <NewYearSheet visible={sheet === 'newyear'} onClose={() => setSheet(null)} />
 
       <Sheet visible={sheet === 'me'} onClose={() => setSheet(null)} title="이 휴대폰은 누가 쓰나요?">
         <Chips

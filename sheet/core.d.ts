@@ -4,7 +4,14 @@ export interface RawRow {
   r: number;
   values: Record<string, unknown>;
 }
+export interface LedgerTab {
+  name: string;
+  year: number | null;
+  adapter: SheetAdapter;
+}
 export interface SheetAdapter {
+  year?: number | null;
+  firstRow(): number;
   read(): RawRow[];
   insertRows(before: number, count: number): void;
   deleteRow(row: number): void;
@@ -31,7 +38,16 @@ export interface TabNames {
   asset: string;
   event: string;
   ledger?: string;
+  ledgers?: string[];
 }
+export function ledgerMerged(tabs: LedgerTab[]): import('../src/types').MonthBlock[];
+export function ledgerDataBlocks(blocks: import('../src/types').MonthBlock[], limit?: number, settings?: Settings): LedgerData;
+export function ledgerSortTabs(tabs: LedgerTab[]): LedgerTab[];
+export function ledgerTabFor(tabs: LedgerTab[], year: number): LedgerTab | null;
+export function ledgerTabByName(tabs: LedgerTab[], name?: string): LedgerTab;
+export function ledgerTabYear(tab: LedgerTab): number | null;
+export function ledgerAddTabs(tabs: LedgerTab[], e: NewEntry): SaveResult;
+export function ledgerSeedYear(tab: LedgerTab, tabs: LedgerTab[]): SaveResult;
 export function ledgerExtras(
   wb: Workbook,
   names: TabNames,

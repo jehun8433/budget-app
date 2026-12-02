@@ -11,7 +11,7 @@ import Button from '../../ui/Button';
 import CalendarSheet from '../../ui/CalendarSheet';
 import ConfirmSheet from '../../components/ConfirmSheet';
 import DeductSheet from '../../components/DeductSheet';
-import { useLedger } from '../../state/ledger';
+import { findVoucher, useLedger } from '../../state/ledger';
 import { voucherBrands, walletsForBrand, type Wallet } from '../../wallet';
 import type { VoucherRow } from '../../types';
 import { formatDayLabel, formatWon, parseDate, toDateString } from '../../utils';
@@ -23,7 +23,7 @@ export default function VoucherForm() {
   const { id = 'new', brand: presetBrand } = useLocalSearchParams<{ id: string; brand?: string }>();
   const L = useLedger();
   const data = L.data;
-  const row: VoucherRow | null = id !== 'new' ? (data?.vouchers ?? []).find((v) => v.row === Number(id)) ?? null : null;
+  const row: VoucherRow | null = id !== 'new' ? findVoucher(data, id) : null;
   const brands = voucherBrands(data);
   const users = ['공동', ...(data?.payers ?? [])];
 
@@ -76,7 +76,7 @@ export default function VoucherForm() {
     }
     setSaving(true);
     try {
-      if (row) await L.updateRecord('voucher', row.row, { amount: row.amount, memo: row.memo }, record, '수정했어요');
+      if (row) await L.updateRecord('voucher', row.row, { amount: row.amount, memo: row.memo }, record, '수정했어요', row.sheet);
       else await L.addRecord('voucher', record, `${brand} 상품권 ${formatWon(n)} 사용 기록했어요`);
       goBack('/wallet');
     } catch (e: any) {
@@ -176,7 +176,7 @@ export default function VoucherForm() {
         danger
         onClose={() => setDel(false)}
         onConfirm={async () => {
-          await L.deleteRecord('voucher', row!.row, { amount: row!.amount, memo: row!.memo }, '삭제했어요');
+          await L.deleteRecord('voucher', row!.row, { amount: row!.amount, memo: row!.memo }, '삭제했어요', row!.sheet);
           goBack('/wallet');
         }}
       />

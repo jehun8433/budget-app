@@ -1,4 +1,5 @@
 export interface SheetRow {
+  sheet?: string; // 어느 지출 탭인지 (연도별 탭)
   row: number; // 시트의 행 번호
   month: number | null;
   major: string; // 대분류
@@ -32,9 +33,11 @@ export interface LedgerData {
   assets?: AssetInfo | null; // 자금현황 탭 [자금현황]
   events?: EventsInfo | null; // 경조사 탭
   vouchers?: VoucherRow[] | null; // 지출내역 탭 A~H열: 상품권으로 산 것
+  ledgerTabs?: { name: string; year: number; named: boolean }[]; // 연도별 지출 탭 (최신 먼저)
 }
 
 export interface VoucherRow {
+  sheet?: string;
   row: number;
   month: number | null;
   major: string;
@@ -49,7 +52,7 @@ export interface VoucherRow {
 /** 한 번에 보내는 작업 (예: 지출 기록 + 잔액 빼기) */
 export type BatchOp =
   | { action: 'add'; entry: NewEntry }
-  | { action: 'update'; row: number; expect: RowExpect; fields: RowFields }
+  | { action: 'update'; row: number; expect: RowExpect; fields: RowFields; sheet?: string }
   | { action: 'table.add'; table: TableKey; record: Record<string, unknown> }
   | { action: 'asset.adjust'; row: number; col: number; delta: number; name: string };
 
@@ -173,6 +176,7 @@ export interface RowFields {
 }
 
 export interface SaveResult {
+  sheet?: string;
   row: number;
   action: 'fill' | 'merge' | 'insert' | 'update' | 'delete' | 'settings';
   newMonth: boolean;

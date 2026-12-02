@@ -21,6 +21,15 @@ class Sheet {
     this.grid[r - 1][c - 1] = v;
   }
   getName() { return this.name; }
+  setName(n) { this.name = n; return this; }
+  getIndex() { return this._ss.sheets.indexOf(this) + 1; }
+  copyTo(ss) {
+    const c = new Sheet('사본', this.grid.map((r) => r.slice()));
+    c.formulas = { ...this.formulas };
+    c._ss = ss;
+    ss.sheets.push(c);
+    return c;
+  }
   getLastRow() {
     for (let r = this.grid.length; r > 0; r--) if ((this.grid[r - 1] || []).some((v) => v !== '' && v !== undefined && v !== null)) return r;
     return 0;
@@ -88,7 +97,9 @@ function loadScript(sheets, props = {}, net = { up: true }) {
     sheets,
     getSheets: () => ss.sheets,
     getSheetByName: (n) => ss.sheets.find((s) => s.name === n) || null,
-    insertSheet: (n) => { const s = new Sheet(n); ss.sheets.push(s); return s; },
+    insertSheet: (n) => { const s = new Sheet(n); s._ss = ss; ss.sheets.push(s); return s; },
+    setActiveSheet: (sh) => { ss.active = sh; },
+    moveActiveSheet: (pos) => { const i = ss.sheets.indexOf(ss.active); ss.sheets.splice(i, 1); ss.sheets.splice(pos - 1, 0, ss.active); },
     getSpreadsheetTimeZone: () => 'Asia/Seoul',
   };
   const ctx = {
@@ -110,6 +121,7 @@ function loadScript(sheets, props = {}, net = { up: true }) {
     Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` },
     module: undefined,
   };
+  sheets.forEach((s) => (s._ss = ss));
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../sheet/Code.gs'), 'utf8'), ctx);
   const post = (body) => JSON.parse(ctx.doPost({ postData: { contents: JSON.stringify(body) } }).text);

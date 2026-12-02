@@ -243,7 +243,7 @@ export function demoWorkbook(): Record<string, Grid> {
   ];
   vs.forEach((r, i) => r.forEach((x, j) => v.put(3 + i, 1 + j, x)));
 
-  return { 자금현황: fill(a), 경조사: fill(e), 지출내역: fill(v) };
+  return { 자금현황: fill(a), 경조사: fill(e), '2026 지출내역': fill(v) };
 }
 
 export const demoDeductions = [

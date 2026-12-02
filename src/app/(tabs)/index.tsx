@@ -8,10 +8,11 @@ import Pressy from '../../ui/Pressy';
 import Chips from '../../ui/Chips';
 import ListRow from '../../ui/ListRow';
 import CategoryIcon from '../../ui/CategoryIcon';
-import { useLedger } from '../../state/ledger';
+import { rowId, useLedger } from '../../state/ledger';
 import { breakdown, byRecent, emptyRows, filledRows, lastMonthSameDay, monthIncome, shortWon, sum } from '../../selectors';
 import { settle, settleReady } from '../../settlement';
 import { budgetStatus } from '../../budget';
+import { NewYearCard } from '../../components/NewYear';
 import { formatWon, shortDate } from '../../utils';
 import { colors, radius } from '../../theme';
 
@@ -81,6 +82,8 @@ export default function Home() {
             </Txt>
           </Pressy>
         )}
+
+        <NewYearCard />
 
         {!config.me && !!data?.payers.length && (
           <Card title="이 휴대폰은 누가 쓰나요?">
@@ -227,7 +230,7 @@ export default function Home() {
             <View style={styles.rows}>
               {empties.slice(0, 4).map((r) => (
                 <ListRow
-                  key={r.row}
+                  key={rowId(r)}
                   left={<CategoryIcon major={r.major} size={40} />}
                   title={r.memo || r.minor}
                   sub={`${r.minor} · ${[r.payer, r.method].filter((x) => x && x !== '-').join(' · ')}`}
@@ -238,7 +241,7 @@ export default function Home() {
                       </Txt>
                     </View>
                   }
-                  onPress={() => router.push(`/row/${r.row}`)}
+                  onPress={() => router.push(`/row/${encodeURIComponent(rowId(r))}`)}
                 />
               ))}
             </View>
@@ -255,12 +258,12 @@ export default function Home() {
             <View style={styles.rows}>
               {recent.map((r) => (
                 <ListRow
-                  key={r.row}
+                  key={rowId(r)}
                   left={<CategoryIcon major={r.major} size={40} />}
                   title={r.memo || r.minor}
                   sub={[r.minor, shortDate(r.date)].filter(Boolean).join(' · ')}
                   rightText={formatWon(r.amount ?? 0)}
-                  onPress={() => router.push(`/row/${r.row}`)}
+                  onPress={() => router.push(`/row/${encodeURIComponent(rowId(r))}`)}
                 />
               ))}
             </View>

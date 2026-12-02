@@ -48,7 +48,7 @@ function ledgerParse(raw) {
 }
 
 /** 위에서부터 같은 '월' 값이 이어지는 줄들을 한 달 묶음으로 */
-function ledgerBlocks(rows) {
+function ledgerBlocks(rows, yearHint) {
   var blocks = [];
   var cur = null;
   rows.forEach(function (r) {
@@ -59,6 +59,13 @@ function ledgerBlocks(rows) {
     }
     cur.rows.push(r);
   });
+  // 탭 이름에 연도가 있으면 (예: '2027 지출내역') 그 연도
+  if (yearHint) {
+    blocks.forEach(function (b) {
+      b.year = yearHint;
+    });
+    return blocks;
+  }
   // 연도: 결제일자에서 가장 많이 나온 연도
   blocks.forEach(function (b) {
     var count = {};
@@ -95,7 +102,10 @@ function ledgerBlocks(rows) {
 
 /** 앱에 보낼 데이터: 최근 달 묶음 + 카테고리/결제자/결제수단 목록 (시트 순서대로) */
 function ledgerData(rows, limit, settings) {
-  var blocks = ledgerBlocks(rows);
+  return ledgerDataBlocks(ledgerBlocks(rows), limit, settings);
+}
+
+function ledgerDataBlocks(blocks, limit, settings) {
   var cats = [];
   var catIndex = {};
   var payers = [];
@@ -148,7 +158,7 @@ function ledgerLast(list) {
  * - 그때그때 쓴 줄(내용에 '(22)' 같은 금액 표기)은 최근 3달 중 2달 이상 나온 분류만 빈 줄로 복사
  *   (재산세·선물처럼 가끔 쓰는 건 빼고, 식비·외식처럼 매달 쓰는 건 남김)
  */
-function ledgerCreateMonth(adapter, blocks, newMonth) {
+function ledgerCreateMonth(adapter, blocks, newMonth, at) {
   var top = blocks[0];
   var recent = blocks.slice(0, 3);
   var monthsWith = function (major, minor) {
@@ -174,7 +184,7 @@ function ledgerCreateMonth(adapter, blocks, newMonth) {
     seen[key] = true;
     template.push({ src: r, memo: memo });
   });
-  var first = top.rows[0].row;
+  var first = at;
   var n = template.length;
   if (!n) throw new Error('지난달에 복사할 항목이 없어요');
   adapter.insertRows(first, n);
@@ -198,13 +208,14 @@ function ledgerCreateMonth(adapter, blocks, newMonth) {
  * 규칙: ① 같은 소분류의 빈 줄이 있으면 채우기 ② 같은 결제자·결제수단 줄이 있으면 합치기 ③ 없으면 새 줄
  * 반환: {row, action:'fill'|'merge'|'insert', newMonth:boolean}
  */
-function ledgerAdd(adapter, e) {
+function ledgerAdd(adapter, e, history) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date)) throw new Error('날짜 형식이 올바르지 않아요');
   if (!(e.amount > 0)) throw new Error('금액을 입력해 주세요');
   if (!e.major || !e.minor) throw new Error('분류를 선택해 주세요');
   var y = Number(e.date.slice(0, 4));
   var m = Number(e.date.slice(5, 7));
-  var blocks = ledgerBlocks(ledgerParse(adapter.read()));
+  var key = y * 12 + m;
+  var blocks = ledgerBlocks(ledgerParse(adapter.read()), adapter.year);
   var find = function () {
     return blocks.filter(function (b) {
       return b.year === y && b.month === m;
@@ -214,13 +225,16 @@ function ledgerAdd(adapter, e) {
   var newMonth = false;
   if (!blk) {
     var top = blocks[0];
-    if (!top) throw new Error('시트에 기존 내역이 하나도 없어요');
-    if (y * 12 + m <= top.year * 12 + top.month)
-      throw new Error(m + '월 줄이 시트에 없어서 넣을 수 없어요');
-    ledgerCreateMonth(adapter, blocks, m);
+    if (top && key <= top.year * 12 + top.month) throw new Error(m + '월 줄이 시트에 없어서 넣을 수 없어요');
+    // 지난달 구성을 복사할 원본: 다른 연도 탭까지 합친 기록 중 이 달보다 앞선 달들 (최신순)
+    var src = (history || blocks).filter(function (b) {
+      return b.year * 12 + b.month < key;
+    });
+    if (!src.length) throw new Error('복사할 지난달 항목이 없어요');
+    ledgerCreateMonth(adapter, src, m, top ? top.rows[0].row : adapter.firstRow());
     newMonth = true;
-    blocks = ledgerBlocks(ledgerParse(adapter.read()));
-    blk = blocks[0];
+    blocks = ledgerBlocks(ledgerParse(adapter.read()), adapter.year);
+    blk = find() || blocks[0];
   }
 
   var memo = ledgerStr(e.memo);
@@ -741,7 +755,15 @@ function ledgerExtras(wb, names) {
   var transfer = ledgerTable(wb, 'transfer', names);
   var event = ledgerTable(wb, 'event', names);
   var parent = ledgerTable(wb, 'parent', names);
-  var voucher = ledgerTable(wb, 'voucher', names);
+  var voucher = null;
+  (names.ledgers || [names.ledger]).forEach(function (n) {
+    var t = n ? ledgerTable(wb, 'voucher', { ledger: n }) : null;
+    if (!t) return;
+    t.rows.forEach(function (r) {
+      r.sheet = n;
+    });
+    voucher = voucher ? { rows: voucher.rows.concat(t.rows) } : t;
+  });
   var uniq = function (list, key) {
     var out = [];
     list.forEach(function (x) {
@@ -767,6 +789,101 @@ function ledgerExtras(wb, names) {
   };
 }
 
+/* ===== 연도별 지출 탭 =====
+ * tab = {name, year(탭 이름의 연도 또는 null), adapter}
+ */
+function ledgerTabBlocks(tab) {
+  var bl = ledgerBlocks(ledgerParse(tab.adapter.read()), tab.year);
+  bl.forEach(function (b) {
+    b.sheet = tab.name;
+    b.rows.forEach(function (r) {
+      r.sheet = tab.name;
+    });
+  });
+  return bl;
+}
+
+/** 모든 탭의 달 묶음을 합쳐 최신순으로 */
+function ledgerMerged(tabs) {
+  var all = [];
+  tabs.forEach(function (t) {
+    all = all.concat(ledgerTabBlocks(t));
+  });
+  return all.sort(function (a, b) {
+    return b.year * 12 + b.month - (a.year * 12 + a.month);
+  });
+}
+
+/** 탭 연도: 이름의 연도, 없으면 내역의 가장 최근 연도 */
+function ledgerTabYear(tab) {
+  if (tab.year) return tab.year;
+  var bl = ledgerTabBlocks(tab);
+  return bl.length ? bl[0].year : null;
+}
+
+/** 최신 연도 탭이 앞에 오게 */
+function ledgerSortTabs(tabs) {
+  return tabs
+    .map(function (t, i) {
+      return { t: t, y: ledgerTabYear(t) || 0, i: i };
+    })
+    .sort(function (a, b) {
+      return b.y - a.y || a.i - b.i;
+    })
+    .map(function (x) {
+      return x.t;
+    });
+}
+
+/** y년 지출을 넣을 탭 */
+function ledgerTabFor(tabs, y) {
+  var named = tabs.filter(function (t) {
+    return t.year === y;
+  })[0];
+  if (named) return named;
+  return (
+    tabs.filter(function (t) {
+      return !t.year && ledgerTabBlocks(t).some(function (b) {
+        return b.year === y;
+      });
+    })[0] || null
+  );
+}
+
+function ledgerTabByName(tabs, name) {
+  if (!name) return tabs[0];
+  var t = tabs.filter(function (x) {
+    return x.name === name;
+  })[0];
+  if (!t) throw new Error("'" + name + "' 탭을 찾지 못했어요. 새로고침 후 다시 해 주세요.");
+  return t;
+}
+
+function ledgerAddTabs(tabs, e) {
+  var y = Number(String(e.date).slice(0, 4));
+  var tab = ledgerTabFor(tabs, y);
+  // 탭이 하나뿐이고 이름에 연도가 없으면(예전 방식) 그 탭에 계속 씀
+  if (!tab && tabs.length === 1 && !tabs[0].year) tab = tabs[0];
+  if (!tab) {
+    var err = new Error(y + '년 지출 탭이 없어요. 전체 → 설정 → 새 연도 지출 만들기를 눌러 주세요.');
+    err.code = 'NO_YEAR_TAB';
+    throw err;
+  }
+  var r = ledgerAdd(tab.adapter, e, ledgerMerged(tabs));
+  r.sheet = tab.name;
+  return r;
+}
+
+/** 새 연도 탭(내역이 빈 탭)에 1월 묶음 만들기: 작년 마지막 달 구성을 복사 */
+function ledgerSeedYear(tab, tabs) {
+  var history = ledgerMerged(tabs).filter(function (b) {
+    return b.year < tab.year;
+  });
+  if (!history.length) throw new Error('복사할 지난해 항목이 없어요');
+  ledgerCreateMonth(tab.adapter, history, 1, tab.adapter.firstRow());
+  return { row: tab.adapter.firstRow(), action: 'insert', newMonth: true, sheet: tab.name };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -774,6 +891,14 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerBlocks: ledgerBlocks,
     ledgerData: ledgerData,
     ledgerAdd: ledgerAdd,
+    ledgerAddTabs: ledgerAddTabs,
+    ledgerMerged: ledgerMerged,
+    ledgerDataBlocks: ledgerDataBlocks,
+    ledgerSortTabs: ledgerSortTabs,
+    ledgerTabFor: ledgerTabFor,
+    ledgerTabByName: ledgerTabByName,
+    ledgerTabYear: ledgerTabYear,
+    ledgerSeedYear: ledgerSeedYear,
     ledgerUpdate: ledgerUpdate,
     ledgerDelete: ledgerDelete,
     ledgerTag: ledgerTag,
@@ -835,23 +960,31 @@ function handlePost_(e) {
 function runAction_(ctx, body) {
   var wb = workbook_();
   var names = tabNames_(ctx);
+  var tab;
   switch (body.action) {
     case 'add':
-      return ledgerAdd(ctx.adapter, body.entry);
+      return ledgerAddTabs(ctx.tabs, body.entry);
     case 'update':
-      return ledgerUpdate(ctx.adapter, body.row, body.expect, body.fields);
+      tab = ledgerTabByName(ctx.tabs, body.sheet);
+      return ledgerUpdate(tab.adapter, body.row, body.expect, body.fields);
     case 'delete':
-      return ledgerDelete(ctx.adapter, body.row, body.expect);
+      tab = ledgerTabByName(ctx.tabs, body.sheet);
+      return ledgerDelete(tab.adapter, body.row, body.expect);
     case 'table.add':
+      if (body.table === 'voucher') names.ledger = voucherTab_(ctx, body.record && body.record.date);
       return ledgerTableAdd(wb, names, body.table, body.record);
     case 'table.update':
+      if (body.table === 'voucher') names.ledger = body.sheet || names.ledger;
       return ledgerTableUpdate(wb, names, body.table, body.row, body.expect, body.record);
     case 'table.delete':
+      if (body.table === 'voucher') names.ledger = body.sheet || names.ledger;
       return ledgerTableDelete(wb, names, body.table, body.row, body.expect);
     case 'asset.set':
       return ledgerAssetSet(wb, names, body.row, body.col, body.value, body.name);
     case 'asset.adjust':
       return ledgerAssetAdjust(wb, names, body.row, body.col, body.delta, body.name);
+    case 'ledger.newYear':
+      return newYearTab_(ctx, body.year);
     case 'settings':
       var sh = settingsSheet_(ctx);
       writeSettings_(sh, ledgerSettingsApply(readSettings_(sh, ctx), body.change));
@@ -859,6 +992,12 @@ function runAction_(ctx, body) {
     default:
       throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
   }
+}
+
+/** 상품권 사용 기록을 넣을 지출 탭: 날짜의 연도 탭, 없으면 가장 최근 탭 */
+function voucherTab_(ctx, date) {
+  var t = date ? ledgerTabFor(ctx.tabs, Number(String(date).slice(0, 4))) : null;
+  return (t || ctx.tabs[0]).name;
 }
 
 /* ===== PIN 잠금 =====
@@ -911,7 +1050,10 @@ function respond_(fn) {
 function loadData_() {
   var ctx = context_();
   var rows = ledgerParse(ctx.adapter.read());
-  var d = ledgerData(rows, 13, readSettings_(settingsSheet_(ctx, rows), ctx));
+  var d = ledgerDataBlocks(ledgerMerged(ctx.tabs), 13, readSettings_(settingsSheet_(ctx, rows), ctx));
+  d.ledgerTabs = ctx.tabs.map(function (t) {
+    return { name: t.name, year: ledgerTabYear(t), named: !!t.year };
+  });
   var extras = ledgerExtras(workbook_(), tabNames_(ctx));
   d.income = extras.income;
   d.transfers = extras.transfers;
@@ -930,7 +1072,10 @@ function tabNames_(ctx) {
   return {
     asset: String(props.getProperty('ASSET_SHEET') || '자금현황').trim(),
     event: String(props.getProperty('EVENT_SHEET') || '경조사').trim(),
-    ledger: (ctx || context_()).name, // 지출내역 탭 (A~H열 상품권 사용 표)
+    ledger: (ctx || context_()).name, // 가장 최근 지출 탭 (A~H열 상품권 사용 표)
+    ledgers: (ctx || context_()).tabs.map(function (t) {
+      return t.name;
+    }),
   };
 }
 
@@ -1108,16 +1253,52 @@ function context_() {
   var name = sheetName_();
   if (name && !ss.getSheetByName(name)) throw new Error("스크립트 속성 SHEET_NAME에 적힌 '" + name + "' 탭이 없어요");
   var sheets = name ? [ss.getSheetByName(name)] : ss.getSheets();
-  for (var i = 0; i < sheets.length; i++) {
-    var sh = sheets[i];
-    if (!sh) continue;
+  var tabs = [];
+  sheets.forEach(function (sh) {
+    if (!sh) return;
     var hdr = findHeader_(sh);
-    if (hdr) return { sheet: sh, name: sh.getName(), adapter: adapter_(ss, sh, hdr) };
-  }
-  throw new Error("시트에서 '월 | 대분류 | 소분류 | 내용 | 금액 | 결제일자 | 결제자 | 결제수단' 제목 줄을 찾지 못했어요");
+    if (!hdr) return;
+    var m = sh.getName().match(/(20\d{2})/);
+    var year = m ? Number(m[1]) : null;
+    tabs.push({ name: sh.getName(), year: year, sheet: sh, hdr: hdr, adapter: adapter_(ss, sh, hdr, year) });
+  });
+  if (!tabs.length) throw new Error("시트에서 '월 | 대분류 | 소분류 | 내용 | 금액 | 결제일자 | 결제자 | 결제수단' 제목 줄을 찾지 못했어요");
+  tabs = ledgerSortTabs(tabs);
+  var main = tabs[0];
+  return { tabs: tabs, sheet: main.sheet, name: main.name, adapter: main.adapter };
 }
 
-function adapter_(ss, sh, hdr) {
+/** 새 연도 지출 탭: 가장 최근 탭을 통째로 복사 → 내역(지출 표·상품권 표)만 비우고 → 1월 고정 항목 넣기 */
+function newYearTab_(ctx, year) {
+  year = Number(year);
+  if (!(year > 2000)) throw new Error('연도가 올바르지 않아요');
+  ctx.tabs.forEach(function (t) {
+    if (ledgerTabYear(t) === year) throw new Error("'" + t.name + "' 탭에 이미 " + year + '년 지출이 있어요');
+  });
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var src = ctx.tabs[0];
+  var name = year + ' 지출내역';
+  if (ss.getSheetByName(name)) throw new Error("'" + name + "' 탭이 이미 있어요");
+  var sh = src.sheet.copyTo(ss).setName(name);
+  ss.setActiveSheet(sh);
+  ss.moveActiveSheet(src.sheet.getIndex()); // 원본 탭 바로 왼쪽 (최신 연도가 앞에)
+  // 지출 표 내역 비우기
+  var hdr = findHeader_(sh);
+  var last = sh.getLastRow();
+  if (last > hdr.row) {
+    var rg = sh.getRange(hdr.row + 1, hdr.col, last - hdr.row, 8);
+    rg.clearContent();
+    rg.setBackground(null);
+  }
+  // 상품권 표(A~H) 내역 비우기
+  var t = ledgerTable(workbook_(), 'voucher', { ledger: name });
+  if (t && t.rows.length) sh.getRange(t.h.r + 1, t.h.c, t.last - t.h.r, t.spec.headers.length).clearContent();
+  SpreadsheetApp.flush();
+  var tab = { name: name, year: year, sheet: sh, hdr: hdr, adapter: adapter_(ss, sh, hdr, year) };
+  return ledgerSeedYear(tab, ctx.tabs.concat([tab]));
+}
+
+function adapter_(ss, sh, hdr, year) {
   var tz = ss.getSpreadsheetTimeZone();
   var C = hdr.col;
   var W = 8;
@@ -1128,6 +1309,10 @@ function adapter_(ss, sh, hdr) {
     return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
   };
   return {
+    year: year || null,
+    firstRow: function () {
+      return hdr.row + 1;
+    },
     read: function () {
       var first = hdr.row + 1;
       var n = sh.getLastRow() - hdr.row;

@@ -11,7 +11,7 @@ import Chips from '../ui/Chips';
 import Field from '../ui/Field';
 import ListRow from '../ui/ListRow';
 import AssetEditSheet from '../components/AssetEditSheet';
-import { useLedger } from '../state/ledger';
+import { rowId, useLedger } from '../state/ledger';
 import { walletActivity, walletMonthUse, wallets, type Wallet } from '../wallet';
 import { shortWon } from '../selectors';
 import type { BatchOp } from '../types';
@@ -188,7 +188,7 @@ export default function WalletScreen() {
           ) : (
             vouchers.map((v) => (
               <ListRow
-                key={v.row}
+                key={rowId(v)}
                 left={
                   <View style={styles.icon}>
                     <Txt style={{ fontSize: 18 }}>🎫</Txt>
@@ -197,7 +197,7 @@ export default function WalletScreen() {
                 title={v.memo || v.minor}
                 sub={[v.brand, v.user, `${v.major} › ${v.minor}`, shortDate(v.date)].filter(Boolean).join(' · ')}
                 rightText={formatWon(v.amount ?? 0)}
-                onPress={() => router.push({ pathname: '/voucher/[id]', params: { id: String(v.row) } })}
+                onPress={() => router.push({ pathname: '/voucher/[id]', params: { id: rowId(v) } })}
               />
             ))
           )}

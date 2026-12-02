@@ -340,20 +340,62 @@ test('받아 둔 코드도 없고 인터넷도 안 되면 알기 쉬운 오류',
   assert.equal(r.code, 'LOGIC_UNAVAILABLE');
 });
 
-test('스크립트 속성 SHEET_NAME으로 쓸 탭을 고른다', () => {
-  const a = makeSheet();
+test('연도별 지출 탭: 모두 읽어서 합치고, SHEET_NAME이면 그 탭만', () => {
+  const a = makeSheet(); // 이름에 연도 없음 → 날짜로 2026년
   const b = makeSheet();
-  b.name = '2027';
+  b.name = '2027 지출내역';
   b.set(3, K + 3, '새 탭 관리비');
   const env = loadScript([a, b], { PIN: '1234' });
   let r = env.post({ pin: '1234', action: 'data' });
-  assert.equal(r.data.sheetName, '가계부', '기본은 가장 왼쪽 탭');
-  env.props.SHEET_NAME = '2027';
+  assert.equal(r.data.sheetName, '2027 지출내역', '가장 최근 연도 탭이 기본');
+  assert.deepEqual(r.data.ledgerTabs.map((t) => `${t.name}:${t.year}`), ['2027 지출내역:2027', '가계부:2026']);
+  assert.deepEqual(r.data.months.slice(0, 3).map((m) => `${m.year}-${m.month}`), ['2027-12', '2027-11', '2026-12']);
+  assert.equal(r.data.months[0].rows[0].sheet, '2027 지출내역');
+  env.props.SHEET_NAME = '가계부';
   r = env.post({ pin: '1234', action: 'data' });
-  assert.equal(r.data.sheetName, '2027');
-  assert.equal(r.data.months[0].rows[0].memo, '새 탭 관리비');
+  assert.equal(r.data.sheetName, '가계부');
   env.props.SHEET_NAME = '없는탭';
   assert.match(env.post({ pin: '1234', action: 'data' }).error, /없어요/);
+});
+
+test('새 연도 지출 만들기 → 1월 고정 항목, 지출은 연도에 맞는 탭으로', () => {
+  const a = makeSheet();
+  a.name = '2026 지출내역';
+  const env = loadScript([a, makeAssetSheet(), makeEventSheet()], { PIN: '1234' });
+  const p = (b) => env.post({ pin: '1234', ...b });
+  // 2027 탭이 없으면 1월 지출은 거절하고 안내
+  let r = p({ action: 'add', entry: { date: '2027-01-03', major: '생활비', minor: '식비', memo: '', amount: 1000, payer: '민준', method: '현대' } });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /새 연도 지출 만들기/);
+  r = p({ action: 'ledger.newYear', year: 2027 });
+  assert.ok(r.ok, r.error);
+  const nt = env.ss.getSheetByName('2027 지출내역');
+  assert.ok(nt, '새 탭');
+  assert.equal(env.ss.sheets.indexOf(nt), 0, '최신 탭이 맨 앞');
+  assert.equal(nt.get(2, K), '월', '제목 줄 유지');
+  assert.equal(nt.get(3, K), 1, '1월 묶음');
+  assert.equal(nt.get(3, K + 3), '관리비+전기+수도', '고정 항목 복사');
+  assert.equal(nt.get(3, K + 4), '', '금액은 비움');
+  assert.equal(nt.get(15, 20), '[예상지출]', '예상지출 표는 그대로');
+  assert.equal(nt.get(21, 1), '', '상품권 표 내역은 비움');
+  assert.equal(nt.get(20, 1), '월', '상품권 표 제목은 유지');
+  assert.deepEqual(r.data.months.slice(0, 2).map((m) => `${m.year}-${m.month}`), ['2027-1', '2026-12']);
+  assert.equal(p({ action: 'ledger.newYear', year: 2027 }).ok, false, '두 번은 안 됨');
+  // 1월 지출 → 2027 탭, 지난해 12월 지출 → 2026 탭
+  r = p({ action: 'add', entry: { date: '2027-01-03', major: '공과금', minor: '관리비', memo: '', amount: 150000, payer: '민준', method: '국민(LG)' } });
+  assert.equal(r.result.sheet, '2027 지출내역');
+  assert.equal(nt.get(r.result.row, K + 4), 150000);
+  r = p({ action: 'add', entry: { date: '2026-12-30', major: '통신비', minor: '핸드폰', memo: '', amount: 30000, payer: '민준', method: '경남' } });
+  assert.equal(r.result.sheet, '2026 지출내역');
+  // 수정은 그 줄이 있는 탭으로
+  const dec = r.data.months.find((m) => m.year === 2026 && m.month === 12).rows.find((x) => x.minor === '핸드폰');
+  r = p({ action: 'update', sheet: '2026 지출내역', row: dec.row, expect: { major: dec.major, minor: dec.minor, memo: dec.memo }, fields: { amount: 31000 } });
+  assert.ok(r.ok, r.error);
+  assert.equal(a.get(dec.row, K + 4), 31000);
+  // 상품권 사용: 날짜 연도 탭에 기록, 읽을 땐 합침
+  r = p({ action: 'table.add', table: 'voucher', record: { month: 1, major: '쇼핑', minor: '의류', memo: '코트', amount: 100000, date: '2027-01-05', user: '서연', brand: '현대' } });
+  assert.equal(nt.get(21, 4), '코트');
+  assert.deepEqual(r.data.vouchers.map((v) => v.sheet).sort(), ['2026 지출내역', '2027 지출내역']);
 });
 
 console.log(`\n${pass}개 통과`);

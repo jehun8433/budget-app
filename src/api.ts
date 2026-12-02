@@ -12,17 +12,18 @@ export interface Backend {
   kind: 'sheet' | 'demo';
   load(): Promise<LedgerData>;
   add(e: NewEntry): Promise<SaveResponse>;
-  update(row: number, expect: RowExpect, fields: RowFields): Promise<SaveResponse>;
-  remove(row: number, expect: RowExpect): Promise<SaveResponse>;
+  update(row: number, expect: RowExpect, fields: RowFields, sheet?: string): Promise<SaveResponse>;
+  remove(row: number, expect: RowExpect, sheet?: string): Promise<SaveResponse>;
   settings(change: SettingsChange): Promise<SaveResponse>;
   tableAdd(table: TableKey, record: Record<string, unknown>): Promise<SaveResponse>;
-  tableUpdate(table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>): Promise<SaveResponse>;
-  tableDelete(table: TableKey, row: number, expect: Record<string, unknown>): Promise<SaveResponse>;
+  tableUpdate(table: TableKey, row: number, expect: Record<string, unknown>, record: Record<string, unknown>, sheet?: string): Promise<SaveResponse>;
+  tableDelete(table: TableKey, row: number, expect: Record<string, unknown>, sheet?: string): Promise<SaveResponse>;
   assetSet(row: number, col: number, value: number | null, name: string): Promise<SaveResponse>;
   batch(ops: BatchOp[]): Promise<SaveResponse>; // 결과는 첫 작업 기준
+  newYear(year: number): Promise<SaveResponse>; // 새 연도 지출 탭 만들기
 }
 
-export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | '';
+export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | 'NO_YEAR_TAB' | '';
 
 export class LedgerError extends Error {
   code: ErrorCode;
@@ -74,14 +75,15 @@ export function sheetBackend(url: string, pin: string): Backend {
     kind: 'sheet',
     load: async () => (await post({ action: 'data' })).data,
     add: (entry) => save({ action: 'add', entry }),
-    update: (row, expect, fields) => save({ action: 'update', row, expect, fields }),
-    remove: (row, expect) => save({ action: 'delete', row, expect }),
+    update: (row, expect, fields, sheet) => save({ action: 'update', row, expect, fields, sheet }),
+    remove: (row, expect, sheet) => save({ action: 'delete', row, expect, sheet }),
     settings: (change) => save({ action: 'settings', change }),
     tableAdd: (table, record) => save({ action: 'table.add', table, record }),
-    tableUpdate: (table, row, expect, record) => save({ action: 'table.update', table, row, expect, record }),
-    tableDelete: (table, row, expect) => save({ action: 'table.delete', table, row, expect }),
+    tableUpdate: (table, row, expect, record, sheet) => save({ action: 'table.update', table, row, expect, record, sheet }),
+    tableDelete: (table, row, expect, sheet) => save({ action: 'table.delete', table, row, expect, sheet }),
     assetSet: (row, col, value, name) => save({ action: 'asset.set', row, col, value, name }),
     batch: (ops) => save({ action: 'batch', ops }),
+    newYear: (year) => save({ action: 'ledger.newYear', year }),
   };
 }
 
@@ -118,11 +120,13 @@ export function memoryWorkbook(sheets: Record<string, { values: unknown[][]; for
   };
 }
 
-/** 메모리 속 가짜 시트 (체험 모드, 테스트용). 헤더는 2행, 데이터는 3행부터 */
-export function memoryAdapter(rows: Record<string, unknown>[]): SheetAdapter & { rows: Record<string, unknown>[] } {
+/** 메모리 속 가짜 지출 탭 (체험 모드, 테스트용). 헤더는 2행, 데이터는 3행부터 */
+export function memoryAdapter(rows: Record<string, unknown>[], year: number | null = null): SheetAdapter & { rows: Record<string, unknown>[] } {
   const FIRST = 3;
   const a = {
     rows,
+    year,
+    firstRow: () => FIRST,
     read: () => a.rows.map((values, i) => ({ r: FIRST + i, values })),
     insertRows: (before: number, count: number) => {
       a.rows.splice(before - FIRST, 0, ...Array.from({ length: count }, () => ({})));
@@ -139,56 +143,78 @@ export function memoryAdapter(rows: Record<string, unknown>[]): SheetAdapter & {
 }
 
 export function demoBackend(): Backend {
-  const adapter = memoryAdapter(demoRows());
+  const tabs: core.LedgerTab[] = [{ name: '2026 지출내역', year: 2026, adapter: memoryAdapter(demoRows(), 2026) }];
   let settings: core.Settings = demoSettings();
-  const wb = memoryWorkbook(demoWorkbook());
-  const names = { asset: '자금현황', event: '경조사', ledger: '지출내역' };
+  const sheets = demoWorkbook();
+  const wb = memoryWorkbook(sheets);
+  const names = () => ({ asset: '자금현황', event: '경조사', ledger: core.ledgerSortTabs(tabs)[0].name, ledgers: tabs.map((t) => t.name) });
+  const tabOf = (name?: string) => core.ledgerTabByName(core.ledgerSortTabs(tabs), name);
+  const voucherNames = (sheet?: string, date?: unknown) => {
+    const t = sheet ? tabOf(sheet) : date ? core.ledgerTabFor(tabs, Number(String(date).slice(0, 4))) : null;
+    return { ...names(), ledger: (t ?? core.ledgerSortTabs(tabs)[0]).name };
+  };
   const data = (): LedgerData => {
-    const d = core.ledgerData(core.ledgerParse(adapter.read()), 13, settings);
-    const x = core.ledgerExtras(wb, names);
+    const sorted = core.ledgerSortTabs(tabs);
+    const d = core.ledgerDataBlocks(core.ledgerMerged(sorted), 13, settings);
+    const x = core.ledgerExtras(wb, names());
     // 체험 모드는 시트 수식 계산이 없으니 총자금을 직접 더함
     if (x.assets) {
       const ps = x.assets.items.filter((i) => !/상품권|지역화폐/.test(i.name));
       x.assets.current = ps.reduce((s, i) => s + i.values.reduce((t, v) => t + (v.value ?? 0), 0), 0);
       x.assets.items[0].values[0].value = (x.transfers ?? []).reduce((s, t) => s + (t.amount ?? 0), 0) + 8000000;
     }
-    return { ...d, ...x, autoUpdate: true, sheetName: '지출내역' };
+    return {
+      ...d,
+      ...x,
+      autoUpdate: true,
+      sheetName: sorted[0].name,
+      ledgerTabs: sorted.map((t) => ({ name: t.name, year: core.ledgerTabYear(t) ?? 0, named: !!t.year })),
+    };
   };
   const wrap = async (fn: () => SaveResult): Promise<SaveResponse> => {
     await new Promise((r) => setTimeout(r, 300));
     const result = fn();
     return { result, data: data() };
   };
+  const run = (op: BatchOp): SaveResult => {
+    switch (op.action) {
+      case 'add':
+        return core.ledgerAddTabs(core.ledgerSortTabs(tabs), op.entry);
+      case 'update':
+        return core.ledgerUpdate(tabOf(op.sheet).adapter, op.row, op.expect, op.fields);
+      case 'table.add':
+        return core.ledgerTableAdd(wb, op.table === 'voucher' ? voucherNames(undefined, op.record.date) : names(), op.table, op.record);
+      case 'asset.adjust':
+        return core.ledgerAssetAdjust(wb, names(), op.row, op.col, op.delta, op.name);
+    }
+  };
   return {
     kind: 'demo',
     load: async () => data(),
-    add: (e) => wrap(() => core.ledgerAdd(adapter, e)),
-    update: (row, expect, fields) => wrap(() => core.ledgerUpdate(adapter, row, expect, fields)),
-    remove: (row, expect) => wrap(() => core.ledgerDelete(adapter, row, expect)),
+    add: (e) => wrap(() => run({ action: 'add', entry: e })),
+    update: (row, expect, fields, sheet) => wrap(() => run({ action: 'update', row, expect, fields, sheet })),
+    remove: (row, expect, sheet) => wrap(() => core.ledgerDelete(tabOf(sheet).adapter, row, expect)),
     settings: (change) =>
       wrap(() => {
         settings = core.ledgerSettingsApply(settings, change);
         return { row: 0, action: 'settings', newMonth: false };
       }),
-    tableAdd: (table, record) => wrap(() => core.ledgerTableAdd(wb, names, table, record)),
-    tableUpdate: (table, row, expect, record) => wrap(() => core.ledgerTableUpdate(wb, names, table, row, expect, record)),
-    tableDelete: (table, row, expect) => wrap(() => core.ledgerTableDelete(wb, names, table, row, expect)),
-    assetSet: (row, col, value, name) => wrap(() => core.ledgerAssetSet(wb, names, row, col, value, name)),
-    batch: (ops) =>
+    tableAdd: (table, record) => wrap(() => run({ action: 'table.add', table, record })),
+    tableUpdate: (table, row, expect, record, sheet) =>
+      wrap(() => core.ledgerTableUpdate(wb, table === 'voucher' ? voucherNames(sheet) : names(), table, row, expect, record)),
+    tableDelete: (table, row, expect, sheet) => wrap(() => core.ledgerTableDelete(wb, table === 'voucher' ? voucherNames(sheet) : names(), table, row, expect)),
+    assetSet: (row, col, value, name) => wrap(() => core.ledgerAssetSet(wb, names(), row, col, value, name)),
+    batch: (ops) => wrap(() => ops.map(run)[0]),
+    newYear: (year) =>
       wrap(() => {
-        const results = ops.map((op) => {
-          switch (op.action) {
-            case 'add':
-              return core.ledgerAdd(adapter, op.entry);
-            case 'update':
-              return core.ledgerUpdate(adapter, op.row, op.expect, op.fields);
-            case 'table.add':
-              return core.ledgerTableAdd(wb, names, op.table, op.record);
-            case 'asset.adjust':
-              return core.ledgerAssetAdjust(wb, names, op.row, op.col, op.delta, op.name);
-          }
-        });
-        return results[0];
+        if (tabs.some((t) => core.ledgerTabYear(t) === year)) throw new Error(`${year}년 지출 탭이 이미 있어요`);
+        const name = `${year} 지출내역`;
+        const tab = { name, year, adapter: memoryAdapter([], year) };
+        tabs.push(tab);
+        // 상품권 표 제목만 복사
+        const src = sheets['2026 지출내역'];
+        sheets[name] = { values: [src.values[0].map(() => ''), src.values[1].slice()], formulas: [[], []] };
+        return core.ledgerSeedYear(tab, tabs);
       }),
   };
 }
