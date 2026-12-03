@@ -14,5 +14,10 @@
       @font-face{font-family:Pretendard;font-weight:700;font-display:swap;src:url(%P%fonts/Pretendard-Bold.subset.woff2) format('woff2')}
       @font-face{font-family:Pretendard;font-weight:800;font-display:swap;src:url(%P%fonts/Pretendard-ExtraBold.subset.woff2) format('woff2')}
       html,body{background:#FFFFFF;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;font-family:Pretendard,-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+      /* 가로→세로로 돌렸을 때 화면이 밀리거나 커지지 않게: 문서 자체는 고정, 스크롤은 앱 안에서만 */
+      html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+      html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;margin:0}
+      #root{position:absolute;inset:0;width:100%;height:100%}
     </style>
+    <script>(function(){function fix(){if(window.scrollX||window.scrollY)window.scrollTo(0,0);var r=document.documentElement;if(r.scrollTop)r.scrollTop=0;if(document.body&&document.body.scrollTop)document.body.scrollTop=0}function later(){fix();setTimeout(fix,100);setTimeout(fix,400)}addEventListener('orientationchange',later);addEventListener('resize',later);addEventListener('scroll',fix,{passive:true});if(window.visualViewport)visualViewport.addEventListener('resize',later)})()</script>
     <script>if('serviceWorker' in navigator&&location.protocol==='https:'&&location.hostname.endsWith('github.io')){addEventListener('load',function(){navigator.serviceWorker.register('%P%sw.js')})}</script>
