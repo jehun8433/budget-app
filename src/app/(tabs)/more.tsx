@@ -69,6 +69,7 @@ export default function More() {
           <ListRow left={<Txt style={{ fontSize: 22 }}>💐</Txt>} title="경조사" sub="주고받은 축의금·선물, 부모님 용돈" chevron onPress={() => router.push('/events')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>📈</Txt>} title="자금 흐름" sub="월별 수입·지출, 총자금 추이, 자산 구성" chevron onPress={() => router.push('/report')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>📊</Txt>} title="통계" sub="월별 추이 · 분류별 지출" chevron onPress={() => router.push('/stats')} />
+          <ListRow left={<Txt style={{ fontSize: 22 }}>🧾</Txt>} title="영수증 인식" sub="사진으로 지출 입력 · 무료 AI 키 등록" chevron onPress={() => router.push('/ocr')} />
         </Group>
 
         {env !== 'native' && (

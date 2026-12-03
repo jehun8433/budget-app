@@ -421,6 +421,71 @@ test('새 연도 지출 만들기 → 1월 고정 항목, 지출은 연도에 �
   assert.deepEqual(r.data.vouchers.map((v) => v.sheet).sort(), ['2026 지출내역', '2027 지출내역']);
 });
 
+test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결과 맞춰 보기 (시트는 그대로)', () => {
+  const sh = makeSheet();
+  const props = { PIN: '1234' };
+  const net = { up: true };
+  const calls = [];
+  const reply = { 'google/gemma-x:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' }, 'qwen/qwen-vl:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' } };
+  net.openrouter = (url, opts) => {
+    if (url.endsWith('/models'))
+      return {
+        code: 200,
+        body: {
+          data: [
+            { id: 'meta/text-only:free', architecture: { input_modalities: ['text'] } },
+            { id: 'paid/vision', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0.1', completion: '0.1' } },
+            { id: 'qwen/qwen-vl:free', architecture: { input_modalities: ['text', 'image'] } },
+            { id: 'google/gemma-x:free', architecture: { input_modalities: ['text', 'image'] } },
+            { id: 'google/gemma-y:free', architecture: { input_modalities: ['image', 'text'] } },
+          ],
+        },
+      };
+    if (url.endsWith('/key')) return { code: opts.headers.Authorization === 'Bearer sk-or-v1-good0000000' ? 200 : 401, body: {} };
+    const body = JSON.parse(opts.payload);
+    calls.push(body.model);
+    assert.ok(body.messages[0].content[0].text.includes('외식/배달'), '분류 목록을 넘김');
+    const r = reply[body.model];
+    if (!r) return { code: 429, body: { error: { message: 'rate limited' } } };
+    const content = '```json\n' + JSON.stringify({ store: '피자집 (주)', date: r.date, total: r.total, total_text: `결제금액 ${r.total.toLocaleString()}`, items: [], pay_text: '국민카드', major: '생활비', minor: r.minor, method: '국민' }) + '\n```';
+    return { code: 200, body: { choices: [{ message: { content } }] } };
+  };
+  const { post } = loadScript([sh], props, net);
+  const p = (b) => post({ ...b, pin: '1234' });
+  const { ss } = { ss: sh._ss };
+  const before = JSON.stringify([sh.grid, sh.formulas, ss.sheets.length]);
+  assert.equal(p({ action: 'ocr.receipt', image: 'abc', hints: {} }).code, 'OCR_NO_KEY');
+  assert.equal(p({ action: 'ocr.setKey', key: 'sk-or-v1-bad00000000' }).code, 'OCR_BAD_KEY');
+  assert.equal(p({ action: 'ocr.setKey', key: 'hello' }).code, 'OCR_BAD_KEY');
+  let r = p({ action: 'ocr.setKey', key: 'sk-or-v1-good0000000' });
+  assert.ok(r.ok, r.error);
+  assert.equal(props.OPENROUTER_KEY, 'sk-or-v1-good0000000');
+  assert.deepEqual(r.result.models.slice(0, 2), ['google/gemma-x:free', 'qwen/qwen-vl:free'], '회사가 다른 무료 사진 모델 두 개');
+  assert.ok(!JSON.stringify(p({ action: 'ocr.status' })).includes('sk-or'), '키는 돌려주지 않음');
+  const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비', '외식/배달'] }], methods: ['국민', '경남'] };
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.ok(r.ok, r.error);
+  const m = r.result.merged;
+  assert.equal(m.total, 18000);
+  assert.equal(m.date, '2026-12-02');
+  assert.equal(m.store, '피자집');
+  assert.deepEqual([m.major, m.minor, m.method], ['생활비', '외식/배달', '국민']);
+  assert.deepEqual(m.check, { total: false, date: false, category: false, method: false });
+  // 금액이 다르고 한 모델이 막히면: 다음 모델로 다시, 금액은 '확인 필요'
+  reply['qwen/qwen-vl:free'] = { total: 1800, date: '2027-05-01', minor: '식비' };
+  delete reply['google/gemma-x:free'];
+  reply['google/gemma-y:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
+  calls.length = 0;
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.deepEqual(calls, ['google/gemma-x:free', 'qwen/qwen-vl:free', 'google/gemma-y:free']);
+  const m2 = r.result.merged;
+  assert.equal(m2.check.total, true);
+  assert.equal(m2.check.date, true, '미래 날짜는 의심');
+  assert.equal(m2.check.category, true);
+  assert.equal(m2.candidates.length, 2);
+  assert.equal(JSON.stringify([sh.grid, sh.formulas, ss.sheets.length]), before, '시트는 한 칸도 안 바뀜');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));

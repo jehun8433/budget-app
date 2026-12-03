@@ -1,7 +1,7 @@
 /* ===== 구글시트 연결부 (Apps Script 전용) =====
  * 시트의 불러오기 코드(loader.js)가 이 파일을 받아 실행해요. doGet/doPost → handleGet_/handlePost_
  */
-var LEDGER_LOGIC_VERSION = 4;
+var LEDGER_LOGIC_VERSION = 5;
 
 // 지출 표가 있는 탭: 스크립트 속성 'SHEET_NAME'에 탭 이름을 적으면 그 탭을 써요.
 // 비워 두면 '월 | 대분류 | 소분류 ...' 제목 줄이 있는 탭 중 가장 왼쪽 탭을 자동으로 찾아요.
@@ -21,6 +21,7 @@ function handlePost_(e) {
     var body = JSON.parse(e.postData.contents);
     checkPin_(body.pin);
     if (body.action === 'data') return { data: loadData_() };
+    if (String(body.action || '').indexOf('ocr.') === 0) return { result: ocrAction_(body) }; // 시트는 건드리지 않음
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -456,4 +457,152 @@ function adapter_(ss, sh, hdr, year) {
       });
     },
   };
+}
+
+
+/* ===== 영수증 인식 (OpenRouter 무료 모델) =====
+ * 키는 스크립트 속성 'OPENROUTER_KEY'에만 저장해요. 앱에는 돌려주지 않아요.
+ * 'OCR_MODELS'에 쉼표로 모델 이름을 적으면 그 모델을 먼저 써요.
+ */
+var OCR_API = 'https://openrouter.ai/api/v1';
+
+function ocrAction_(body) {
+  var props = PropertiesService.getScriptProperties();
+  switch (body.action) {
+    case 'ocr.status':
+      var st = { hasKey: !!props.getProperty('OPENROUTER_KEY'), models: [] };
+      try {
+        st.models = ocrModels_().slice(0, 4);
+      } catch (err) {
+        st.error = String(err.message || err);
+      }
+      return st;
+    case 'ocr.setKey':
+      var key = String(body.key || '').trim();
+      if (!key) {
+        props.deleteProperty('OPENROUTER_KEY');
+        return { hasKey: false, models: [] };
+      }
+      if (!/^sk-or-[\w-]{10,}$/.test(key)) throw codeError_('OCR_BAD_KEY', "OpenRouter 키는 'sk-or-'로 시작해요. 다시 복사해 주세요.");
+      var chk = UrlFetchApp.fetch(OCR_API + '/key', { headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true });
+      if (chk.getResponseCode() === 401 || chk.getResponseCode() === 403) throw codeError_('OCR_BAD_KEY', 'OpenRouter가 이 키를 받지 않아요. 키를 다시 확인해 주세요.');
+      props.setProperty('OPENROUTER_KEY', key);
+      return { hasKey: true, models: ocrModels_().slice(0, 4) };
+    case 'ocr.receipt':
+      return ocrReceipt_(props.getProperty('OPENROUTER_KEY'), body.image, body.hints || {});
+    default:
+      throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
+  }
+}
+
+function ocrModels_() {
+  var fixed = String(PropertiesService.getScriptProperties().getProperty('OCR_MODELS') || '')
+    .split(',')
+    .map(function (x) {
+      return x.trim();
+    })
+    .filter(Boolean);
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get('ocr_models');
+  var list;
+  if (cached) list = JSON.parse(cached);
+  else {
+    var res = UrlFetchApp.fetch(OCR_API + '/models', { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('무료 모델 목록을 받지 못했어요 (' + res.getResponseCode() + ')');
+    list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
+    cache.put('ocr_models', JSON.stringify(list), 21600);
+  }
+  return fixed.concat(
+    list.filter(function (m) {
+      return fixed.indexOf(m) < 0;
+    }),
+  );
+}
+
+function ocrRequest_(key, model, prompt, image) {
+  return {
+    url: OCR_API + '/chat/completions',
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + key },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: model,
+      temperature: 0,
+      max_tokens: 1500,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } },
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+function ocrReadResponse_(model, res, ms) {
+  var r = { model: model, ok: false, ms: ms };
+  var code = res.getResponseCode();
+  var json = null;
+  try {
+    json = JSON.parse(res.getContentText());
+  } catch (err) {}
+  if (code !== 200 || !json || json.error) {
+    r.error = code === 429 ? '오늘 무료 사용량을 다 썼거나 붐벼요' : (json && json.error && json.error.message) || 'HTTP ' + code;
+    return r;
+  }
+  var msg = json.choices && json.choices[0] && json.choices[0].message;
+  var content = msg && msg.content;
+  if (Array.isArray(content))
+    content = content
+      .map(function (c) {
+        return c.text || '';
+      })
+      .join('');
+  try {
+    r.value = ocrParse(content);
+    r.ok = true;
+  } catch (err) {
+    r.error = '결과를 읽지 못했어요';
+  }
+  return r;
+}
+
+function ocrReceipt_(key, image, hints) {
+  if (!key) throw codeError_('OCR_NO_KEY', '영수증 인식을 쓰려면 OpenRouter 키를 먼저 등록해 주세요');
+  image = String(image || '');
+  if (!image || image.length > 6000000) throw codeError_('OCR_BAD_IMAGE', '사진이 없거나 너무 커요');
+  var prompt = ocrPrompt(hints);
+  var models = ocrModels_();
+  var results = [];
+  var next = 0;
+  // 두 모델 동시에. 실패한 만큼 다음 모델로 한 번 더 (최대 두 번)
+  for (var round = 0; round < 2; round++) {
+    var need = 2 - results.filter(function (r) {
+      return r.ok;
+    }).length;
+    var batch = models.slice(next, next + need);
+    next += batch.length;
+    if (!batch.length) break;
+    var t0 = Date.now();
+    var responses = UrlFetchApp.fetchAll(
+      batch.map(function (m) {
+        return ocrRequest_(key, m, prompt, image);
+      }),
+    );
+    var ms = Date.now() - t0;
+    responses.forEach(function (res, i) {
+      results.push(ocrReadResponse_(batch[i], res, ms));
+    });
+    if (
+      results.filter(function (r) {
+        return r.ok;
+      }).length >= 2
+    )
+      break;
+  }
+  return { merged: ocrMerge(results, hints), results: results };
 }

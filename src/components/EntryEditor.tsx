@@ -12,9 +12,12 @@ import CategoryIcon from '../ui/CategoryIcon';
 import CalendarSheet from '../ui/CalendarSheet';
 import Sheet from '../ui/Sheet';
 import DeductSheet from './DeductSheet';
+import { ReceiptCard, ReceiptReading } from './ReceiptResult';
+import { LedgerError } from '../api';
+import { ocrHints, pickReceiptImage } from '../receipt';
 import { walletForMethod, type Wallet } from '../wallet';
 import { useLedger } from '../state/ledger';
-import type { BatchOp, LedgerData, SheetRow } from '../types';
+import type { BatchOp, LedgerData, OcrResponse, SheetRow } from '../types';
 import { formatDayLabel, formatWon, tag, toDateString } from '../utils';
 import { colors, font, radius } from '../theme';
 
@@ -109,6 +112,8 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
   const [error, setError] = useState('');
   const [deductFor, setDeductFor] = useState<Wallet | null>(null);
   const [methodTouchedInit] = useState(!!presetMethod);
+  const [ocr, setOcr] = useState<OcrResponse | null>(null);
+  const [reading, setReading] = useState(false);
 
   const suggest = (p: string, m: string) => {
     if (mode === 'new' && !methodTouched && !methodTouchedInit) setMethod(guessMethod(data, p, m));
@@ -197,6 +202,41 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
     }
   };
 
+  // 영수증 사진 → AI 두 개로 읽기 → 칸 채우고 상세 화면으로
+  const readReceipt = async () => {
+    setError('');
+    const image = await pickReceiptImage();
+    if (!image || !L.backend) return;
+    setReading(true);
+    try {
+      const res = await L.backend.ocrReceipt(image, ocrHints(data));
+      const m = res.merged;
+      if (!res.results.some((r) => r.ok)) {
+        setError(`영수증을 읽지 못했어요: ${res.results.map((r) => r.error).filter(Boolean)[0] ?? '쓸 수 있는 무료 모델이 없어요'}`);
+        return;
+      }
+      if (m.total) setAmount(m.total);
+      if (m.date) setDate(m.date);
+      if (m.major && m.minor) {
+        setMajor(m.major);
+        setMinorState(m.minor);
+      }
+      if (m.store) setMemo(m.store);
+      if (m.method) {
+        setMethod(m.method);
+        setMethodTouched(true);
+      } else if (m.minor) setMethod(guessMethod(data, payer, m.minor));
+      setOcr(res);
+      setStep('detail');
+    } catch (e: any) {
+      if (e instanceof LedgerError && e.code === 'OCR_NO_KEY') router.push('/ocr');
+      else if (e instanceof LedgerError && e.code === 'OUTDATED') setError('시트 코드가 아직 새 버전이 아니에요. 10분쯤 뒤에 다시 해 주세요.');
+      else setError(e?.message || '영수증을 읽지 못했어요');
+    } finally {
+      setReading(false);
+    }
+  };
+
   // ───────── 1단계: 금액 ─────────
   if (step === 'amount') {
     return (
@@ -229,7 +269,21 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
           <Txt v="label" color={colors.text3} style={{ minHeight: 20 }}>
             {koreanAmount(amount)}
           </Txt>
+          {mode === 'new' && Platform.OS === 'web' && (
+            <Pressy onPress={readReceipt} style={styles.receiptBtn} scale={0.97} haptic>
+              <Ionicons name="camera-outline" size={18} color={colors.primary} />
+              <Txt v="label" weight="700" color={colors.primary}>
+                영수증 찍어서 입력
+              </Txt>
+            </Pressy>
+          )}
+          {!!error && (
+            <Txt v="label" color={colors.red} style={{ marginTop: 8 }}>
+              {error}
+            </Txt>
+          )}
         </View>
+        <ReceiptReading visible={reading} />
         <View style={styles.padArea}>
           <QuickAdd value={amount} onChange={setAmount} />
           <Keypad value={amount} onChange={setAmount} />
@@ -253,6 +307,16 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
               {amount ? '금액 수정' : '금액 입력'}
             </Txt>
           </Pressy>
+
+          {ocr && (
+            <ReceiptCard
+              ocr={ocr}
+              onPickCategory={(mj, mn) => {
+                setMajor(mj);
+                setMinor(mn);
+              }}
+            />
+          )}
 
           {mode === 'fill' ? (
             <View style={styles.fillCard}>
@@ -434,5 +498,6 @@ const styles = StyleSheet.create({
   field: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 14, borderRadius: radius.sm },
   fieldCol: { paddingVertical: 12 },
   hint: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 16, backgroundColor: colors.primarySoft, borderRadius: radius.md, padding: 14 },
+  receiptBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 14, backgroundColor: colors.primarySoft, borderRadius: 18, paddingHorizontal: 14, height: 36 },
   bottom: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 8, maxWidth: 560, width: '100%', alignSelf: 'center' },
 });

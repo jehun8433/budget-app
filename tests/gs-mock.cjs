@@ -105,16 +105,21 @@ function loadScript(sheets, props = {}, net = { up: true }) {
   const ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {}, Dimension: { ROWS: 'ROWS' }, CopyPasteType: { PASTE_FORMAT: 'FORMAT' } },
     PropertiesService: {
-      getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, setProperties: (o) => Object.assign(props, o) }),
+      getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => { props[k] = v; }, setProperties: (o) => Object.assign(props, o), deleteProperty: (k) => { delete props[k]; } }),
     },
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
     UrlFetchApp: {
-      fetch: (url) => {
+      fetch: (url, opts) => {
+        if (url.startsWith('https://openrouter.ai/')) {
+          const r = net.openrouter(url, opts || {});
+          return { getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body) };
+        }
         net.calls = (net.calls || 0) + 1;
         if (!net.up) throw new Error('네트워크 없음');
         if (!url.startsWith('https://jehun8433.github.io/budget-app/sheet-logic.js')) throw new Error('unexpected url ' + url);
         return { getResponseCode: () => 200, getContentText: () => logic };
       },
+      fetchAll: (reqs) => reqs.map((r) => ctx.UrlFetchApp.fetch(r.url, r)),
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },

@@ -951,6 +951,189 @@ function ledgerSeedYear(tab, tabs) {
   return { row: tab.adapter.firstRow(), action: 'insert', newMonth: true, sheet: tab.name };
 }
 
+/* ===== 영수증 인식 (OCR) =====
+ * 무료 AI 모델 두 개가 같은 영수증을 따로 읽고, 결과를 맞춰 봐요.
+ * 두 모델이 같은 값을 내면 '확인됨', 다르면 '확인 필요'로 표시해요.
+ */
+var OCR_PREFER = [/gemma/i, /qwen/i, /nemotron/i, /llama/i, /mistral|pixtral/i];
+
+/** OpenRouter 모델 목록에서 무료·사진 입력 가능 모델을 골라 선호 순서로 정렬 (회사가 겹치지 않게 앞쪽에) */
+function ocrPickModels(list) {
+  var ok = (list || []).filter(function (m) {
+    var id = String(m.id || '');
+    var mods = (m.architecture && m.architecture.input_modalities) || [];
+    var free = /:free$/.test(id) || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+    return free && mods.indexOf('image') >= 0 && id !== 'openrouter/free';
+  });
+  var rank = function (id) {
+    for (var i = 0; i < OCR_PREFER.length; i++) if (OCR_PREFER[i].test(id)) return i;
+    return OCR_PREFER.length;
+  };
+  ok.sort(function (a, b) {
+    return rank(a.id) - rank(b.id) || (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
+  });
+  var firsts = [], rest = [], seen = {};
+  ok.forEach(function (m) {
+    var org = String(m.id).split('/')[0];
+    if (seen[org]) rest.push(m.id);
+    else {
+      seen[org] = true;
+      firsts.push(m.id);
+    }
+  });
+  return firsts.concat(rest);
+}
+
+function ocrPrompt(h) {
+  var cats = (h.categories || [])
+    .map(function (c) {
+      return '- ' + c.major + ': ' + c.minors.join(', ');
+    })
+    .join('\n');
+  return [
+    '한국 영수증(또는 카드 결제 문자·앱 캡처) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
+    '{"store":"가게 이름","date":"YYYY-MM-DD 또는 null","total":최종 결제금액 숫자 또는 null,"total_text":"최종 결제금액이 적힌 줄을 영수증 그대로","items":[{"name":"품목","amount":숫자}],"pay_text":"결제수단 관련 글자 그대로(카드사, 카드번호 끝자리, 현금 등) 또는 null","major":"대분류","minor":"소분류","method":"결제수단 또는 null"}',
+    '규칙:',
+    '- total은 할인·포인트를 뺀 실제 결제 금액(받을금액/결제금액/승인금액/합계). 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
+    '- 날짜에 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로. 오늘은 ' + (h.today || '') + '.',
+    '- 글자가 안 보이면 지어내지 말고 null.',
+    '- major/minor는 반드시 아래 목록에서 고르세요:\n' + cats,
+    '- method는 다음 중 하나 또는 null: ' + (h.methods || []).join(', '),
+  ].join('\n');
+}
+
+function ocrNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  var n = typeof v === 'number' ? v : Number(String(v).replace(/[^\d.-]/g, ''));
+  return isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+/** 모델 답에서 JSON을 꺼내 정리 */
+function ocrParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  var date = null;
+  var m = String(j.date || '').match(/(20\d{2})\D{0,3}(\d{1,2})\D{0,3}(\d{1,2})/);
+  if (m) date = m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  return {
+    store: String(j.store || '').trim(),
+    date: date,
+    total: ocrNum(j.total),
+    totalText: String(j.total_text || ''),
+    items: (Array.isArray(j.items) ? j.items : [])
+      .map(function (it) {
+        return { name: String((it && it.name) || '').trim(), amount: ocrNum(it && it.amount) };
+      })
+      .filter(function (it) {
+        return it.name;
+      }),
+    payText: String(j.pay_text || ''),
+    major: String(j.major || '').trim(),
+    minor: String(j.minor || '').trim(),
+    method: String(j.method || '').trim(),
+  };
+}
+
+/** 여러 모델 결과 맞춰 보기. results: [{model, ok, value?, error?}] */
+function ocrMerge(results, h) {
+  var good = results.filter(function (r) {
+    return r.ok && r.value;
+  });
+  var vals = good.map(function (r) {
+    return r.value;
+  });
+  var out = { store: '', date: null, total: null, major: '', minor: '', method: '', check: {}, models: good.length, candidates: [] };
+  if (!vals.length) return out;
+  var today = String(h.today || '');
+  var digits = function (s) {
+    return String(s || '').replace(/[^\d]/g, '');
+  };
+  // 금액: 같으면 확정, 다르면 '합계 줄 글자'나 품목 합과 맞는 쪽
+  var totals = vals.map(function (v) {
+    return v.total;
+  });
+  var agreed = function (arr) {
+    var x = arr.filter(function (t) {
+      return t !== null && t !== '';
+    });
+    if (!x.length) return { value: null, ok: false };
+    for (var i = 0; i < x.length; i++)
+      for (var k = i + 1; k < x.length; k++) if (x[i] === x[k]) return { value: x[i], ok: true };
+    return { value: x[0], ok: false };
+  };
+  var t = agreed(totals);
+  if (!t.ok && t.value !== null) {
+    // 다른 모델이 적은 '합계 줄'에 이 숫자가 있으면 그걸 고름
+    for (var i = 0; i < vals.length && !t.ok; i++) {
+      var cand = vals[i].total;
+      if (cand === null) continue;
+      var support = vals.some(function (v, k) {
+        return k !== i && digits(v.totalText).indexOf(String(cand)) >= 0;
+      });
+      if (support) t = { value: cand, ok: false };
+    }
+  }
+  out.total = t.value;
+  out.check.total = !t.ok || good.length < 2;
+  var d = agreed(
+    vals.map(function (v) {
+      return v.date;
+    }),
+  );
+  out.date = d.value;
+  // 미래 날짜거나 1년보다 오래된 날짜는 의심
+  var suspicious = d.value && today && (d.value > today || Number(d.value.slice(0, 4)) < Number(today.slice(0, 4)) - 1);
+  if (suspicious) out.date = null;
+  out.check.date = !d.ok || good.length < 2 || !!suspicious;
+  // 분류: 목록에 있는 것만. 여러 번 나온 것 먼저
+  var valid = function (v) {
+    return (h.categories || []).some(function (c) {
+      return c.major === v.major && c.minors.indexOf(v.minor) >= 0;
+    });
+  };
+  var counts = {};
+  vals.forEach(function (v) {
+    if (!valid(v)) return;
+    var key = v.major + '\u0001' + v.minor;
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  var keys = Object.keys(counts).sort(function (a, b) {
+    return counts[b] - counts[a];
+  });
+  out.candidates = keys.map(function (k) {
+    var p = k.split('\u0001');
+    return { major: p[0], minor: p[1] };
+  });
+  if (keys.length) {
+    out.major = out.candidates[0].major;
+    out.minor = out.candidates[0].minor;
+  }
+  out.check.category = keys.length !== 1 || counts[keys[0]] < 2;
+  var methods = vals
+    .map(function (v) {
+      return v.method;
+    })
+    .filter(function (x) {
+      return x && (h.methods || []).indexOf(x) >= 0;
+    });
+  var mm = agreed(methods);
+  out.method = mm.value || '';
+  out.check.method = !mm.ok;
+  // 가게 이름: 가장 짧은 것 (지점명 등 군더더기 적은 쪽)
+  out.store = vals
+    .map(function (v) {
+      return v.store;
+    })
+    .filter(Boolean)
+    .sort(function (a, b) {
+      return a.length - b.length;
+    })[0] || '';
+  out.store = out.store.replace(/\s*\(주\)\s*|㈜/g, '').trim();
+  return out;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -979,5 +1162,9 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerAssetAdjust: ledgerAssetAdjust,
     ledgerSnapshotSync: ledgerSnapshotSync,
     ledgerPlanDeductions: ledgerPlanDeductions,
+    ocrPickModels: ocrPickModels,
+    ocrPrompt: ocrPrompt,
+    ocrParse: ocrParse,
+    ocrMerge: ocrMerge,
   };
 }

@@ -71,3 +71,7 @@ export function ledgerAdd(adapter: SheetAdapter, e: NewEntry): SaveResult;
 export function ledgerUpdate(adapter: SheetAdapter, row: number, expect: RowExpect, fields: RowFields): SaveResult;
 export function ledgerDelete(adapter: SheetAdapter, row: number, expect: RowExpect): SaveResult;
 export function ledgerTag(amount: number): string;
+export function ocrPickModels(list: any[]): string[];
+export function ocrPrompt(h: import('../src/types').OcrHints): string;
+export function ocrParse(text: string): import('../src/types').OcrValue;
+export function ocrMerge(results: import('../src/types').OcrModelResult[], h: import('../src/types').OcrHints): import('../src/types').OcrMerged;

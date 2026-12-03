@@ -183,3 +183,48 @@ export interface SaveResult {
   action: 'fill' | 'merge' | 'insert' | 'update' | 'delete' | 'settings';
   newMonth: boolean;
 }
+
+/** 영수증 인식 */
+export interface OcrHints {
+  today: string;
+  categories: { major: string; minors: string[] }[];
+  methods: string[];
+}
+export interface OcrValue {
+  store: string;
+  date: string | null;
+  total: number | null;
+  totalText: string;
+  items: { name: string; amount: number | null }[];
+  payText: string;
+  major: string;
+  minor: string;
+  method: string;
+}
+export interface OcrMerged {
+  store: string;
+  date: string | null;
+  total: number | null;
+  major: string;
+  minor: string;
+  method: string;
+  check: { total?: boolean; date?: boolean; category?: boolean; method?: boolean };
+  models: number;
+  candidates: { major: string; minor: string }[];
+}
+export interface OcrModelResult {
+  model: string;
+  ok: boolean;
+  value?: OcrValue;
+  error?: string;
+  ms?: number;
+}
+export interface OcrResponse {
+  merged: OcrMerged;
+  results: OcrModelResult[];
+}
+export interface OcrStatus {
+  hasKey: boolean;
+  models: string[];
+  error?: string;
+}

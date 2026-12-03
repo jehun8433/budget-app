@@ -952,6 +952,189 @@ function ledgerSeedYear(tab, tabs) {
   return { row: tab.adapter.firstRow(), action: 'insert', newMonth: true, sheet: tab.name };
 }
 
+/* ===== 영수증 인식 (OCR) =====
+ * 무료 AI 모델 두 개가 같은 영수증을 따로 읽고, 결과를 맞춰 봐요.
+ * 두 모델이 같은 값을 내면 '확인됨', 다르면 '확인 필요'로 표시해요.
+ */
+var OCR_PREFER = [/gemma/i, /qwen/i, /nemotron/i, /llama/i, /mistral|pixtral/i];
+
+/** OpenRouter 모델 목록에서 무료·사진 입력 가능 모델을 골라 선호 순서로 정렬 (회사가 겹치지 않게 앞쪽에) */
+function ocrPickModels(list) {
+  var ok = (list || []).filter(function (m) {
+    var id = String(m.id || '');
+    var mods = (m.architecture && m.architecture.input_modalities) || [];
+    var free = /:free$/.test(id) || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+    return free && mods.indexOf('image') >= 0 && id !== 'openrouter/free';
+  });
+  var rank = function (id) {
+    for (var i = 0; i < OCR_PREFER.length; i++) if (OCR_PREFER[i].test(id)) return i;
+    return OCR_PREFER.length;
+  };
+  ok.sort(function (a, b) {
+    return rank(a.id) - rank(b.id) || (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
+  });
+  var firsts = [], rest = [], seen = {};
+  ok.forEach(function (m) {
+    var org = String(m.id).split('/')[0];
+    if (seen[org]) rest.push(m.id);
+    else {
+      seen[org] = true;
+      firsts.push(m.id);
+    }
+  });
+  return firsts.concat(rest);
+}
+
+function ocrPrompt(h) {
+  var cats = (h.categories || [])
+    .map(function (c) {
+      return '- ' + c.major + ': ' + c.minors.join(', ');
+    })
+    .join('\n');
+  return [
+    '한국 영수증(또는 카드 결제 문자·앱 캡처) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
+    '{"store":"가게 이름","date":"YYYY-MM-DD 또는 null","total":최종 결제금액 숫자 또는 null,"total_text":"최종 결제금액이 적힌 줄을 영수증 그대로","items":[{"name":"품목","amount":숫자}],"pay_text":"결제수단 관련 글자 그대로(카드사, 카드번호 끝자리, 현금 등) 또는 null","major":"대분류","minor":"소분류","method":"결제수단 또는 null"}',
+    '규칙:',
+    '- total은 할인·포인트를 뺀 실제 결제 금액(받을금액/결제금액/승인금액/합계). 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
+    '- 날짜에 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로. 오늘은 ' + (h.today || '') + '.',
+    '- 글자가 안 보이면 지어내지 말고 null.',
+    '- major/minor는 반드시 아래 목록에서 고르세요:\n' + cats,
+    '- method는 다음 중 하나 또는 null: ' + (h.methods || []).join(', '),
+  ].join('\n');
+}
+
+function ocrNum(v) {
+  if (v === null || v === undefined || v === '') return null;
+  var n = typeof v === 'number' ? v : Number(String(v).replace(/[^\d.-]/g, ''));
+  return isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+/** 모델 답에서 JSON을 꺼내 정리 */
+function ocrParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  var date = null;
+  var m = String(j.date || '').match(/(20\d{2})\D{0,3}(\d{1,2})\D{0,3}(\d{1,2})/);
+  if (m) date = m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+  return {
+    store: String(j.store || '').trim(),
+    date: date,
+    total: ocrNum(j.total),
+    totalText: String(j.total_text || ''),
+    items: (Array.isArray(j.items) ? j.items : [])
+      .map(function (it) {
+        return { name: String((it && it.name) || '').trim(), amount: ocrNum(it && it.amount) };
+      })
+      .filter(function (it) {
+        return it.name;
+      }),
+    payText: String(j.pay_text || ''),
+    major: String(j.major || '').trim(),
+    minor: String(j.minor || '').trim(),
+    method: String(j.method || '').trim(),
+  };
+}
+
+/** 여러 모델 결과 맞춰 보기. results: [{model, ok, value?, error?}] */
+function ocrMerge(results, h) {
+  var good = results.filter(function (r) {
+    return r.ok && r.value;
+  });
+  var vals = good.map(function (r) {
+    return r.value;
+  });
+  var out = { store: '', date: null, total: null, major: '', minor: '', method: '', check: {}, models: good.length, candidates: [] };
+  if (!vals.length) return out;
+  var today = String(h.today || '');
+  var digits = function (s) {
+    return String(s || '').replace(/[^\d]/g, '');
+  };
+  // 금액: 같으면 확정, 다르면 '합계 줄 글자'나 품목 합과 맞는 쪽
+  var totals = vals.map(function (v) {
+    return v.total;
+  });
+  var agreed = function (arr) {
+    var x = arr.filter(function (t) {
+      return t !== null && t !== '';
+    });
+    if (!x.length) return { value: null, ok: false };
+    for (var i = 0; i < x.length; i++)
+      for (var k = i + 1; k < x.length; k++) if (x[i] === x[k]) return { value: x[i], ok: true };
+    return { value: x[0], ok: false };
+  };
+  var t = agreed(totals);
+  if (!t.ok && t.value !== null) {
+    // 다른 모델이 적은 '합계 줄'에 이 숫자가 있으면 그걸 고름
+    for (var i = 0; i < vals.length && !t.ok; i++) {
+      var cand = vals[i].total;
+      if (cand === null) continue;
+      var support = vals.some(function (v, k) {
+        return k !== i && digits(v.totalText).indexOf(String(cand)) >= 0;
+      });
+      if (support) t = { value: cand, ok: false };
+    }
+  }
+  out.total = t.value;
+  out.check.total = !t.ok || good.length < 2;
+  var d = agreed(
+    vals.map(function (v) {
+      return v.date;
+    }),
+  );
+  out.date = d.value;
+  // 미래 날짜거나 1년보다 오래된 날짜는 의심
+  var suspicious = d.value && today && (d.value > today || Number(d.value.slice(0, 4)) < Number(today.slice(0, 4)) - 1);
+  if (suspicious) out.date = null;
+  out.check.date = !d.ok || good.length < 2 || !!suspicious;
+  // 분류: 목록에 있는 것만. 여러 번 나온 것 먼저
+  var valid = function (v) {
+    return (h.categories || []).some(function (c) {
+      return c.major === v.major && c.minors.indexOf(v.minor) >= 0;
+    });
+  };
+  var counts = {};
+  vals.forEach(function (v) {
+    if (!valid(v)) return;
+    var key = v.major + '\u0001' + v.minor;
+    counts[key] = (counts[key] || 0) + 1;
+  });
+  var keys = Object.keys(counts).sort(function (a, b) {
+    return counts[b] - counts[a];
+  });
+  out.candidates = keys.map(function (k) {
+    var p = k.split('\u0001');
+    return { major: p[0], minor: p[1] };
+  });
+  if (keys.length) {
+    out.major = out.candidates[0].major;
+    out.minor = out.candidates[0].minor;
+  }
+  out.check.category = keys.length !== 1 || counts[keys[0]] < 2;
+  var methods = vals
+    .map(function (v) {
+      return v.method;
+    })
+    .filter(function (x) {
+      return x && (h.methods || []).indexOf(x) >= 0;
+    });
+  var mm = agreed(methods);
+  out.method = mm.value || '';
+  out.check.method = !mm.ok;
+  // 가게 이름: 가장 짧은 것 (지점명 등 군더더기 적은 쪽)
+  out.store = vals
+    .map(function (v) {
+      return v.store;
+    })
+    .filter(Boolean)
+    .sort(function (a, b) {
+      return a.length - b.length;
+    })[0] || '';
+  out.store = out.store.replace(/\s*\(주\)\s*|㈜/g, '').trim();
+  return out;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -980,13 +1163,17 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerAssetAdjust: ledgerAssetAdjust,
     ledgerSnapshotSync: ledgerSnapshotSync,
     ledgerPlanDeductions: ledgerPlanDeductions,
+    ocrPickModels: ocrPickModels,
+    ocrPrompt: ocrPrompt,
+    ocrParse: ocrParse,
+    ocrMerge: ocrMerge,
   };
 }
 
 /* ===== 구글시트 연결부 (Apps Script 전용) =====
  * 시트의 불러오기 코드(loader.js)가 이 파일을 받아 실행해요. doGet/doPost → handleGet_/handlePost_
  */
-var LEDGER_LOGIC_VERSION = 4;
+var LEDGER_LOGIC_VERSION = 5;
 
 // 지출 표가 있는 탭: 스크립트 속성 'SHEET_NAME'에 탭 이름을 적으면 그 탭을 써요.
 // 비워 두면 '월 | 대분류 | 소분류 ...' 제목 줄이 있는 탭 중 가장 왼쪽 탭을 자동으로 찾아요.
@@ -1006,6 +1193,7 @@ function handlePost_(e) {
     var body = JSON.parse(e.postData.contents);
     checkPin_(body.pin);
     if (body.action === 'data') return { data: loadData_() };
+    if (String(body.action || '').indexOf('ocr.') === 0) return { result: ocrAction_(body) }; // 시트는 건드리지 않음
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -1441,4 +1629,152 @@ function adapter_(ss, sh, hdr, year) {
       });
     },
   };
+}
+
+
+/* ===== 영수증 인식 (OpenRouter 무료 모델) =====
+ * 키는 스크립트 속성 'OPENROUTER_KEY'에만 저장해요. 앱에는 돌려주지 않아요.
+ * 'OCR_MODELS'에 쉼표로 모델 이름을 적으면 그 모델을 먼저 써요.
+ */
+var OCR_API = 'https://openrouter.ai/api/v1';
+
+function ocrAction_(body) {
+  var props = PropertiesService.getScriptProperties();
+  switch (body.action) {
+    case 'ocr.status':
+      var st = { hasKey: !!props.getProperty('OPENROUTER_KEY'), models: [] };
+      try {
+        st.models = ocrModels_().slice(0, 4);
+      } catch (err) {
+        st.error = String(err.message || err);
+      }
+      return st;
+    case 'ocr.setKey':
+      var key = String(body.key || '').trim();
+      if (!key) {
+        props.deleteProperty('OPENROUTER_KEY');
+        return { hasKey: false, models: [] };
+      }
+      if (!/^sk-or-[\w-]{10,}$/.test(key)) throw codeError_('OCR_BAD_KEY', "OpenRouter 키는 'sk-or-'로 시작해요. 다시 복사해 주세요.");
+      var chk = UrlFetchApp.fetch(OCR_API + '/key', { headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true });
+      if (chk.getResponseCode() === 401 || chk.getResponseCode() === 403) throw codeError_('OCR_BAD_KEY', 'OpenRouter가 이 키를 받지 않아요. 키를 다시 확인해 주세요.');
+      props.setProperty('OPENROUTER_KEY', key);
+      return { hasKey: true, models: ocrModels_().slice(0, 4) };
+    case 'ocr.receipt':
+      return ocrReceipt_(props.getProperty('OPENROUTER_KEY'), body.image, body.hints || {});
+    default:
+      throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
+  }
+}
+
+function ocrModels_() {
+  var fixed = String(PropertiesService.getScriptProperties().getProperty('OCR_MODELS') || '')
+    .split(',')
+    .map(function (x) {
+      return x.trim();
+    })
+    .filter(Boolean);
+  var cache = CacheService.getScriptCache();
+  var cached = cache.get('ocr_models');
+  var list;
+  if (cached) list = JSON.parse(cached);
+  else {
+    var res = UrlFetchApp.fetch(OCR_API + '/models', { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) throw new Error('무료 모델 목록을 받지 못했어요 (' + res.getResponseCode() + ')');
+    list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
+    cache.put('ocr_models', JSON.stringify(list), 21600);
+  }
+  return fixed.concat(
+    list.filter(function (m) {
+      return fixed.indexOf(m) < 0;
+    }),
+  );
+}
+
+function ocrRequest_(key, model, prompt, image) {
+  return {
+    url: OCR_API + '/chat/completions',
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + key },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: model,
+      temperature: 0,
+      max_tokens: 1500,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + image } },
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+function ocrReadResponse_(model, res, ms) {
+  var r = { model: model, ok: false, ms: ms };
+  var code = res.getResponseCode();
+  var json = null;
+  try {
+    json = JSON.parse(res.getContentText());
+  } catch (err) {}
+  if (code !== 200 || !json || json.error) {
+    r.error = code === 429 ? '오늘 무료 사용량을 다 썼거나 붐벼요' : (json && json.error && json.error.message) || 'HTTP ' + code;
+    return r;
+  }
+  var msg = json.choices && json.choices[0] && json.choices[0].message;
+  var content = msg && msg.content;
+  if (Array.isArray(content))
+    content = content
+      .map(function (c) {
+        return c.text || '';
+      })
+      .join('');
+  try {
+    r.value = ocrParse(content);
+    r.ok = true;
+  } catch (err) {
+    r.error = '결과를 읽지 못했어요';
+  }
+  return r;
+}
+
+function ocrReceipt_(key, image, hints) {
+  if (!key) throw codeError_('OCR_NO_KEY', '영수증 인식을 쓰려면 OpenRouter 키를 먼저 등록해 주세요');
+  image = String(image || '');
+  if (!image || image.length > 6000000) throw codeError_('OCR_BAD_IMAGE', '사진이 없거나 너무 커요');
+  var prompt = ocrPrompt(hints);
+  var models = ocrModels_();
+  var results = [];
+  var next = 0;
+  // 두 모델 동시에. 실패한 만큼 다음 모델로 한 번 더 (최대 두 번)
+  for (var round = 0; round < 2; round++) {
+    var need = 2 - results.filter(function (r) {
+      return r.ok;
+    }).length;
+    var batch = models.slice(next, next + need);
+    next += batch.length;
+    if (!batch.length) break;
+    var t0 = Date.now();
+    var responses = UrlFetchApp.fetchAll(
+      batch.map(function (m) {
+        return ocrRequest_(key, m, prompt, image);
+      }),
+    );
+    var ms = Date.now() - t0;
+    responses.forEach(function (res, i) {
+      results.push(ocrReadResponse_(batch[i], res, ms));
+    });
+    if (
+      results.filter(function (r) {
+        return r.ok;
+      }).length >= 2
+    )
+      break;
+  }
+  return { merged: ocrMerge(results, hints), results: results };
 }
