@@ -555,7 +555,7 @@ function ocrModels_() {
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   return fixed.concat(
     list.filter(function (m) {
-      return fixed.indexOf(m) < 0 && !bad[m];
+      return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
     }),
   );
 }
@@ -565,9 +565,15 @@ function ocrMarkBad_(results) {
   var cache = CacheService.getScriptCache();
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   var changed = false;
+  var now = Date.now();
+  Object.keys(bad).forEach(function (m) {
+    if (bad[m] < now) delete bad[m];
+  });
   results.forEach(function (r) {
-    if (!r.ok && r.provider !== 'claude' && r.code === 404) {
-      bad[r.model] = 1;
+    if (r.ok || r.provider === 'claude') return;
+    var busy = r.code === 429 || /rate.?limit/i.test(r.error || '');
+    if (r.code === 404 || busy) {
+      bad[r.model] = now + (busy ? 15 : 360) * 60000; // 붐비면 15분, 없는 모델이면 6시간
       changed = true;
     }
   });
@@ -642,10 +648,10 @@ function ocrFreeError_(code, json) {
       ? 'OpenRouter 설정 → Privacy에서 무료 모델 허용을 켜 주세요'
       : code === 401
         ? '키가 맞지 않아요'
-        : code === 402 || /limit|credit/i.test(raw)
-          ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
-          : code === 429
-            ? '무료 사용량이 찼거나 붐벼요'
+        : code === 429 || /rate.?limit/i.test(raw)
+          ? '지금 이 무료 모델이 붐벼요 (다른 모델로 시도해요)'
+          : code === 402 || /credit|key limit|insufficient/i.test(raw)
+            ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
             : code === 404
               ? '이 모델은 지금 쓸 수 없어요'
               : code >= 500

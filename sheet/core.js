@@ -1051,7 +1051,7 @@ function ocrParse(text) {
     totalText: String(j.total_text || ''),
     items: (Array.isArray(j.items) ? j.items : [])
       .map(function (it) {
-        return { name: String((it && it.name) || '').trim(), amount: ocrNum(it && it.amount) };
+        return { name: String((it && it.name) || '').trim().replace(/[.,]+$/, ''), amount: ocrNum(it && it.amount) };
       })
       .filter(function (it) {
         return it.name;
@@ -1120,6 +1120,14 @@ function ocrMerge(results, h) {
       return c.major === v.major && c.minors.indexOf(v.minor) >= 0;
     });
   };
+  // 대분류를 이상하게 적어도(예: 한자) 소분류가 목록에 하나뿐이면 그 대분류로 바로잡기
+  vals.forEach(function (v) {
+    if (valid(v)) return;
+    var owners = (h.categories || []).filter(function (c) {
+      return c.minors.indexOf(v.minor) >= 0;
+    });
+    if (owners.length === 1) v.major = owners[0].major;
+  });
   var counts = {};
   vals.forEach(function (v) {
     if (!valid(v)) return;
@@ -1158,6 +1166,9 @@ function ocrMerge(results, h) {
       return a.length - b.length;
     })[0] || '';
   out.store = out.store.replace(/\s*\(주\)\s*|㈜/g, '').trim();
+  // 지점 이름 빼기: '프레디버거(목동점)' → '프레디버거', '스타벅스 목동점' → '스타벅스'
+  var base = out.store.replace(/\s*\([^()]*점\)\s*$/, '').replace(/\s+\S+점$/, '').trim();
+  if (base) out.store = base;
   return out;
 }
 

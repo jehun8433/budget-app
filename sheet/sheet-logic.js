@@ -1052,7 +1052,7 @@ function ocrParse(text) {
     totalText: String(j.total_text || ''),
     items: (Array.isArray(j.items) ? j.items : [])
       .map(function (it) {
-        return { name: String((it && it.name) || '').trim(), amount: ocrNum(it && it.amount) };
+        return { name: String((it && it.name) || '').trim().replace(/[.,]+$/, ''), amount: ocrNum(it && it.amount) };
       })
       .filter(function (it) {
         return it.name;
@@ -1121,6 +1121,14 @@ function ocrMerge(results, h) {
       return c.major === v.major && c.minors.indexOf(v.minor) >= 0;
     });
   };
+  // 대분류를 이상하게 적어도(예: 한자) 소분류가 목록에 하나뿐이면 그 대분류로 바로잡기
+  vals.forEach(function (v) {
+    if (valid(v)) return;
+    var owners = (h.categories || []).filter(function (c) {
+      return c.minors.indexOf(v.minor) >= 0;
+    });
+    if (owners.length === 1) v.major = owners[0].major;
+  });
   var counts = {};
   vals.forEach(function (v) {
     if (!valid(v)) return;
@@ -1159,6 +1167,9 @@ function ocrMerge(results, h) {
       return a.length - b.length;
     })[0] || '';
   out.store = out.store.replace(/\s*\(주\)\s*|㈜/g, '').trim();
+  // 지점 이름 빼기: '프레디버거(목동점)' → '프레디버거', '스타벅스 목동점' → '스타벅스'
+  var base = out.store.replace(/\s*\([^()]*점\)\s*$/, '').replace(/\s+\S+점$/, '').trim();
+  if (base) out.store = base;
   return out;
 }
 
@@ -1755,7 +1766,7 @@ function ocrModels_() {
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   return fixed.concat(
     list.filter(function (m) {
-      return fixed.indexOf(m) < 0 && !bad[m];
+      return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
     }),
   );
 }
@@ -1765,9 +1776,15 @@ function ocrMarkBad_(results) {
   var cache = CacheService.getScriptCache();
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   var changed = false;
+  var now = Date.now();
+  Object.keys(bad).forEach(function (m) {
+    if (bad[m] < now) delete bad[m];
+  });
   results.forEach(function (r) {
-    if (!r.ok && r.provider !== 'claude' && r.code === 404) {
-      bad[r.model] = 1;
+    if (r.ok || r.provider === 'claude') return;
+    var busy = r.code === 429 || /rate.?limit/i.test(r.error || '');
+    if (r.code === 404 || busy) {
+      bad[r.model] = now + (busy ? 15 : 360) * 60000; // 붐비면 15분, 없는 모델이면 6시간
       changed = true;
     }
   });
@@ -1842,10 +1859,10 @@ function ocrFreeError_(code, json) {
       ? 'OpenRouter 설정 → Privacy에서 무료 모델 허용을 켜 주세요'
       : code === 401
         ? '키가 맞지 않아요'
-        : code === 402 || /limit|credit/i.test(raw)
-          ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
-          : code === 429
-            ? '무료 사용량이 찼거나 붐벼요'
+        : code === 429 || /rate.?limit/i.test(raw)
+          ? '지금 이 무료 모델이 붐벼요 (다른 모델로 시도해요)'
+          : code === 402 || /credit|key limit|insufficient/i.test(raw)
+            ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
             : code === 404
               ? '이 모델은 지금 쓸 수 없어요'
               : code >= 500
