@@ -126,4 +126,47 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chip: { backgroundColor: colors.primarySoft, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6 },
   model: { backgroundColor: colors.bg, borderRadius: radius.sm, padding: 10, gap: 2 },
+  failModel: { backgroundColor: colors.bgGray, borderRadius: radius.sm, padding: 10, gap: 2 },
+  failBtn: { flex: 1, height: 48, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
 });
+
+/** 모든 AI가 실패했을 때: 모델별 이유를 그대로 보여 줌 (캡처해서 보내기 좋게) */
+export function ReceiptFail({ ocr, onClose, onSettings }: { ocr: OcrResponse | null; onClose: () => void; onSettings: () => void }) {
+  return (
+    <Sheet visible={!!ocr} onClose={onClose} title="영수증을 읽지 못했어요">
+      <View style={{ gap: 8 }}>
+        {(ocr?.results ?? []).length === 0 && (
+          <Txt v="body" color={colors.text2}>
+            쓸 수 있는 모델이 없어요. 영수증 인식 설정에서 키를 확인해 주세요.
+          </Txt>
+        )}
+        {(ocr?.results ?? []).map((r, i) => (
+          <View key={r.model + i} style={styles.failModel}>
+            <Txt v="caption" weight="700" numberOfLines={1}>
+              {modelName(r.model)}
+              {r.ms ? `  ·  ${(r.ms / 1000).toFixed(1)}초` : ''}
+            </Txt>
+            <Txt v="caption" color={colors.red}>
+              {r.error}
+            </Txt>
+          </View>
+        ))}
+        <Txt v="caption" color={colors.text3}>
+          이 화면을 캡처해서 보내 주시면 원인을 찾을 수 있어요. 그동안은 금액을 직접 입력해 주세요.
+        </Txt>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
+          <Pressy onPress={onSettings} style={[styles.failBtn, { backgroundColor: colors.fill }]} scale={0.97}>
+            <Txt v="label" weight="700">
+              설정 보기
+            </Txt>
+          </Pressy>
+          <Pressy onPress={onClose} style={[styles.failBtn, { backgroundColor: colors.primary }]} scale={0.97}>
+            <Txt v="label" weight="700" color="#fff">
+              직접 입력
+            </Txt>
+          </Pressy>
+        </View>
+      </View>
+    </Sheet>
+  );
+}

@@ -12,7 +12,7 @@ import CategoryIcon from '../ui/CategoryIcon';
 import CalendarSheet from '../ui/CalendarSheet';
 import Sheet from '../ui/Sheet';
 import DeductSheet from './DeductSheet';
-import { ReceiptCard, ReceiptReading } from './ReceiptResult';
+import { ReceiptCard, ReceiptFail, ReceiptReading } from './ReceiptResult';
 import { LedgerError } from '../api';
 import { ocrHints, pickReceiptImage } from '../receipt';
 import { walletForMethod, type Wallet } from '../wallet';
@@ -114,6 +114,7 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
   const [methodTouchedInit] = useState(!!presetMethod);
   const [ocr, setOcr] = useState<OcrResponse | null>(null);
   const [reading, setReading] = useState(false);
+  const [ocrFail, setOcrFail] = useState<OcrResponse | null>(null);
 
   const suggest = (p: string, m: string) => {
     if (mode === 'new' && !methodTouched && !methodTouchedInit) setMethod(guessMethod(data, p, m));
@@ -212,7 +213,7 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
       const res = await L.backend.ocrReceipt(image, ocrHints(data));
       const m = res.merged;
       if (!res.results.some((r) => r.ok)) {
-        setError(`영수증을 읽지 못했어요: ${res.results.map((r) => r.error).filter(Boolean)[0] ?? '쓸 수 있는 무료 모델이 없어요'}`);
+        setOcrFail(res);
         return;
       }
       if (m.total) setAmount(m.total);
@@ -284,6 +285,14 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
           )}
         </View>
         <ReceiptReading visible={reading} />
+        <ReceiptFail
+          ocr={ocrFail}
+          onClose={() => setOcrFail(null)}
+          onSettings={() => {
+            setOcrFail(null);
+            router.push('/ocr');
+          }}
+        />
         <View style={styles.padArea}>
           <QuickAdd value={amount} onChange={setAmount} />
           <Keypad value={amount} onChange={setAmount} />

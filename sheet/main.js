@@ -552,11 +552,26 @@ function ocrModels_() {
     list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
     cache.put('ocr_models', JSON.stringify(list), 21600);
   }
+  var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   return fixed.concat(
     list.filter(function (m) {
-      return fixed.indexOf(m) < 0;
+      return fixed.indexOf(m) < 0 && !bad[m];
     }),
   );
+}
+
+/** 계속 안 되는 무료 모델은 6시간 동안 건너뛰기 */
+function ocrMarkBad_(results) {
+  var cache = CacheService.getScriptCache();
+  var bad = JSON.parse(cache.get('ocr_bad') || '{}');
+  var changed = false;
+  results.forEach(function (r) {
+    if (!r.ok && r.provider !== 'claude' && r.code === 404) {
+      bad[r.model] = 1;
+      changed = true;
+    }
+  });
+  if (changed) cache.put('ocr_bad', JSON.stringify(bad), 21600);
 }
 
 /* --- 요청 만들기 --- */
@@ -570,7 +585,8 @@ function ocrRequest_(key, model, prompt, image) {
     payload: JSON.stringify({
       model: model,
       temperature: 0,
-      max_tokens: 1500,
+      max_tokens: 6000,
+      reasoning: { effort: 'low' },
       messages: [
         {
           role: 'user',
@@ -617,12 +633,34 @@ function ocrJson_(res) {
   }
 }
 
+/** OpenRouter 오류를 알기 쉬운 말로 (원문도 같이) */
+function ocrFreeError_(code, json) {
+  var e = (json && json.error) || {};
+  var raw = String(e.message || '') + (e.metadata && e.metadata.raw ? ' / ' + String(e.metadata.raw).slice(0, 160) : '');
+  var why =
+    /data policy|privacy|publication|training/i.test(raw)
+      ? 'OpenRouter 설정 → Privacy에서 무료 모델 허용을 켜 주세요'
+      : code === 401
+        ? '키가 맞지 않아요'
+        : code === 402 || /limit|credit/i.test(raw)
+          ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
+          : code === 429
+            ? '무료 사용량이 찼거나 붐벼요'
+            : code === 404
+              ? '이 모델은 지금 쓸 수 없어요'
+              : code >= 500
+                ? '모델 서버 오류'
+                : '';
+  return (why ? why + ' · ' : '') + (raw || 'HTTP ' + code);
+}
+
 function ocrReadResponse_(model, res, ms) {
   var r = { model: model, ok: false, ms: ms };
   var code = res.getResponseCode();
   var json = ocrJson_(res);
   if (code !== 200 || !json || json.error) {
-    r.error = code === 429 ? '오늘 무료 사용량을 다 썼거나 붐벼요' : (json && json.error && json.error.message) || 'HTTP ' + code;
+    r.error = ocrFreeError_(code, json);
+    r.code = (json && json.error && json.error.code) || code;
     return r;
   }
   var msg = json.choices && json.choices[0] && json.choices[0].message;
@@ -633,11 +671,14 @@ function ocrReadResponse_(model, res, ms) {
         return c.text || '';
       })
       .join('');
+  // 생각하는 모델은 답을 reasoning 쪽에만 남기기도 해요
+  if (!content || String(content).indexOf('{') < 0) content = String(content || '') + '\n' + String((msg && msg.reasoning) || '');
   try {
     r.value = ocrParse(content);
     r.ok = true;
   } catch (err) {
-    r.error = '결과를 읽지 못했어요';
+    var fin = json.choices && json.choices[0] && json.choices[0].finish_reason;
+    r.error = '결과를 읽지 못했어요' + (fin ? ' (' + fin + ')' : '') + ': ' + String(content || '(빈 답)').replace(/\s+/g, ' ').slice(0, 120);
   }
   return r;
 }
@@ -743,7 +784,7 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
     }
   }
   // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 두 번 더
-  for (var round = 0; round < 2 && free.length; round++) {
+  for (var round = 0; round < 3 && free.length; round++) {
     var need = 2 - ocrOk_(results);
     if (need <= 0) break;
     var batch = free.slice(next, next + need);
@@ -751,5 +792,6 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
     if (!batch.length) break;
     run(batch.map(freeReq));
   }
+  ocrMarkBad_(results);
   return { merged: ocrMerge(results, hints), results: results, engine: claudeKey ? 'free-fallback' : 'free' };
 }

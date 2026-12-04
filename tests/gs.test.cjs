@@ -554,6 +554,37 @@ test('영수증 인식: Claude 기본 → 엇갈리면 Opus 판정 → 크레딧
   assert.equal(p({ action: 'ocr.status' }).result.usedToday, 4);
 });
 
+test('무료 모델 실패 이유를 알기 쉽게 + 생각만 하고 답한 모델도 읽기 + 안 되는 모델은 건너뛰기', () => {
+  const sh = makeSheet();
+  const props = { PIN: '1234', OPENROUTER_KEY: 'sk-or-v1-good0000000' };
+  const net = { up: true };
+  const calls = [];
+  net.openrouter = (url, opts) => {
+    if (url.endsWith('/models'))
+      return { code: 200, body: { data: ['google/gemma-a:free', 'qwen/qwen-b:free', 'nvidia/c:free', 'meta/d:free'].map((id) => ({ id, architecture: { input_modalities: ['image'] } })) } };
+    const body = JSON.parse(opts.payload);
+    calls.push(body.model);
+    assert.equal(body.max_tokens, 6000);
+    if (body.model === 'google/gemma-a:free') return { code: 404, body: { error: { code: 404, message: 'No endpoints found matching your data policy (Free model publication)' } } };
+    if (body.model === 'qwen/qwen-b:free') return { code: 200, body: { choices: [{ finish_reason: 'stop', message: { content: '', reasoning: '생각... {"store":"빵집","date":"2026-12-01","total":5000,"total_text":"합계 5,000","items":[],"pay_text":"","major":"생활비","minor":"식비","method":""}' } }] } };
+    if (body.model === 'nvidia/c:free') return { code: 200, body: { choices: [{ finish_reason: 'length', message: { content: '영수증을 보면' } }] } };
+    return { code: 200, body: { choices: [{ message: { content: '{"store":"빵집","date":"2026-12-01","total":5000,"total_text":"","items":[],"pay_text":"","major":"생활비","minor":"식비","method":""}' } }] } };
+  };
+  const { post } = loadScript([sh], props, net);
+  const p = (b) => post({ ...b, pin: '1234' });
+  const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비'] }], methods: ['국민'] };
+  let r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.deepEqual(calls.splice(0), ['google/gemma-a:free', 'qwen/qwen-b:free', 'nvidia/c:free', 'meta/d:free']);
+  const res = r.result.results;
+  assert.match(res[0].error, /Privacy/);
+  assert.ok(res[1].ok, '생각 칸에 남긴 답도 읽음');
+  assert.match(res[2].error, /length/);
+  assert.equal(r.result.merged.total, 5000);
+  assert.equal(r.result.merged.check.total, false);
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.equal(calls[0], 'qwen/qwen-b:free', '404 난 모델은 건너뜀');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));
