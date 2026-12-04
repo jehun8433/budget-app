@@ -963,7 +963,15 @@ function ocrPickModels(list) {
   var ok = (list || []).filter(function (m) {
     var id = String(m.id || '');
     var mods = (m.architecture && m.architecture.input_modalities) || [];
-    var free = /:free$/.test(id) || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+    // 글자값뿐 아니라 사진값·요청값까지 전부 0원이어야 무료 (사진값만 받는 모델이 섞이면 크레딧 오류가 남)
+    var p = m.pricing || {};
+    var keys = Object.keys(p);
+    var free =
+      /:free$/.test(id) ||
+      (keys.length > 0 &&
+        keys.every(function (k) {
+          return !(Number(p[k]) > 0);
+        }));
     return free && mods.indexOf('image') >= 0 && id !== 'openrouter/free';
   });
   var rank = function (id) {
@@ -1783,8 +1791,8 @@ function ocrMarkBad_(results) {
   results.forEach(function (r) {
     if (r.ok || r.provider === 'claude') return;
     var busy = r.code === 429 || /rate.?limit/i.test(r.error || '');
-    if (r.code === 404 || busy) {
-      bad[r.model] = now + (busy ? 15 : 360) * 60000; // 붐비면 15분, 없는 모델이면 6시간
+    if (r.code === 404 || r.code === 402 || busy) {
+      bad[r.model] = now + (busy ? 15 : 360) * 60000; // 붐비면 15분, 없거나 돈 받는 모델이면 6시간
       changed = true;
     }
   });
@@ -1862,7 +1870,7 @@ function ocrFreeError_(code, json) {
         : code === 429 || /rate.?limit/i.test(raw)
           ? '지금 이 무료 모델이 붐벼요 (다른 모델로 시도해요)'
           : code === 402 || /credit|key limit|insufficient/i.test(raw)
-            ? 'OpenRouter 키의 사용 한도(Credit limit)에 막혔어요 → openrouter.ai 키 설정에서 Credit limit을 1로 바꿔 주세요 (무료 모델은 돈이 안 나가요)'
+            ? '이 모델은 요금을 받는 모델이라 막혔어요 (돈은 안 나갔어요, 다음부터 건너뛰어요)'
             : code === 404
               ? '이 모델은 지금 쓸 수 없어요'
               : code >= 500

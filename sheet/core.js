@@ -962,7 +962,15 @@ function ocrPickModels(list) {
   var ok = (list || []).filter(function (m) {
     var id = String(m.id || '');
     var mods = (m.architecture && m.architecture.input_modalities) || [];
-    var free = /:free$/.test(id) || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+    // 글자값뿐 아니라 사진값·요청값까지 전부 0원이어야 무료 (사진값만 받는 모델이 섞이면 크레딧 오류가 남)
+    var p = m.pricing || {};
+    var keys = Object.keys(p);
+    var free =
+      /:free$/.test(id) ||
+      (keys.length > 0 &&
+        keys.every(function (k) {
+          return !(Number(p[k]) > 0);
+        }));
     return free && mods.indexOf('image') >= 0 && id !== 'openrouter/free';
   });
   var rank = function (id) {
