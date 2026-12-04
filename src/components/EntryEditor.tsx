@@ -223,10 +223,16 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
         setMinorState(m.minor);
       }
       if (m.store) setMemo(m.store);
+      // 알림에 적힌 이름 → 결제자 (예: '○○○ 님, 현대카드 승인')
+      const who = m.payer && data.payers.includes(m.payer) ? m.payer : payer;
+      if (who !== payer) {
+        setPayerState(who);
+        setPayerTouched(true);
+      }
       if (m.method) {
         setMethod(m.method);
         setMethodTouched(true);
-      } else if (m.minor) setMethod(guessMethod(data, payer, m.minor));
+      } else if (m.minor) setMethod(guessMethod(data, who, m.minor));
       setOcr(res);
       setStep('detail');
     } catch (e: any) {

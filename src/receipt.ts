@@ -60,5 +60,6 @@ export function ocrHints(data: LedgerData): OcrHints {
     today: toDateString(new Date()),
     categories: data.categories.map((c) => ({ major: c.major, minors: c.minors })),
     methods: data.methods,
+    payers: data.payers,
   };
 }

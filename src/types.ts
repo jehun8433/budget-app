@@ -189,6 +189,7 @@ export interface OcrHints {
   today: string;
   categories: { major: string; minors: string[] }[];
   methods: string[];
+  payers?: string[];
 }
 export interface OcrValue {
   store: string;
@@ -197,6 +198,7 @@ export interface OcrValue {
   totalText: string;
   items: { name: string; amount: number | null }[];
   payText: string;
+  payer?: string;
   major: string;
   minor: string;
   method: string;
@@ -208,6 +210,7 @@ export interface OcrMerged {
   major: string;
   minor: string;
   method: string;
+  payer?: string;
   check: { total?: boolean; date?: boolean; category?: boolean; method?: boolean };
   models: number;
   candidates: { major: string; minor: string }[];

@@ -1018,15 +1018,20 @@ function ocrPrompt(h) {
     })
     .join('\n');
   return [
-    '한국 영수증(또는 카드 결제 문자·앱 캡처) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
-    '{"store":"가게 이름","date":"YYYY-MM-DD","total":최종 결제금액 숫자,"total_text":"최종 결제금액이 적힌 줄 하나를 영수증 그대로","pay_text":"카드사나 현금 등 결제수단 글자만 짧게","major":"대분류","minor":"소분류","method":"결제수단"}',
+    '한국 결제 사진입니다: 종이 영수증, 또는 카드 결제 알림(푸시·문자) 캡처, 또는 카드 앱 이용내역 캡처. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
+    '{"store":"가게 이름","date":"YYYY-MM-DD","total":결제금액 숫자,"total_text":"결제금액이 적힌 줄 하나를 사진 그대로","pay_text":"카드사·카드 이름이나 현금 등 결제수단 글자만 짧게","payer":"결제자","major":"대분류","minor":"소분류","method":"결제수단"}',
     '규칙:',
     '- 위 칸만 답하세요. 품목 목록·주소·사업자번호 등은 적지 마세요 (빨리 답하는 게 중요).',
-    '- total은 할인·포인트를 뺀 실제 결제 금액(받을금액/결제금액/승인금액/합계). 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
-    '- 날짜에 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로. 오늘은 ' + (h.today || '') + '.',
+    '- total은 실제로 결제한 금액 하나. 영수증이면 할인·포인트를 뺀 받을금액/결제금액/승인금액/합계. 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
+    '- 카드 알림이면 "승인" 옆 금액이 total. 누적·누적금액·잔여한도·이용가능금액·포인트·캐시백 숫자는 total이 아님.',
+    '- 알림이나 내역이 여러 개 보이면 맨 위(가장 최근) 결제 하나만 읽으세요.',
+    '- store는 가맹점(가게) 이름만. 지점명은 빼세요 (예: "동대문엽기떡볶이 철산점" → "동대문엽기떡볶이", "스타벅스 목동점" → "스타벅스"). 카드 이름(예: "현대 네이버", "KB국민 노리")이나 카드사 이름은 가게가 아니라 결제수단이에요.',
+    '- 승인취소·취소 알림이면 store 앞에 "[취소] "를 붙이세요.',
+    '- 날짜는 "12/4 18:59"처럼 월/일만 있을 수 있어요. 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로 하되, 그러면 오늘보다 미래가 될 때는 그 전 해로. 오늘은 ' + (h.today || '') + '.',
     '- 글자가 안 보이거나 모르면 지어내지 말고 글자는 "", 숫자는 0.',
     '- major/minor는 반드시 아래 목록에서 고르세요:\n' + cats,
     '- method는 다음 중 하나, 모르면 "": ' + (h.methods || []).join(', '),
+    '- payer: 알림에 "○○○ 님"처럼 이름이 있으면 다음 중 그 이름에 들어 있는 것, 없거나 모르면 "": ' + (h.payers || []).join(', '),
   ].join('\n');
 }
 
@@ -1039,7 +1044,7 @@ function ocrSchema(h) {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['store', 'date', 'total', 'total_text', 'pay_text', 'major', 'minor', 'method'],
+    required: ['store', 'date', 'total', 'total_text', 'pay_text', 'payer', 'major', 'minor', 'method'],
     properties: {
       store: str,
       date: str,
@@ -1049,6 +1054,7 @@ function ocrSchema(h) {
       major: majors.length ? { type: 'string', enum: majors.concat(['']) } : str,
       minor: str,
       method: (h.methods || []).length ? { type: 'string', enum: h.methods.concat(['']) } : str,
+      payer: (h.payers || []).length ? { type: 'string', enum: h.payers.concat(['']) } : str,
     },
   };
 }
@@ -1084,6 +1090,7 @@ function ocrParse(text) {
     major: String(j.major || '').trim(),
     minor: String(j.minor || '').trim(),
     method: String(j.method || '').trim(),
+    payer: String(j.payer || '').trim(),
   };
 }
 
@@ -1095,7 +1102,7 @@ function ocrMerge(results, h) {
   var vals = good.map(function (r) {
     return r.value;
   });
-  var out = { store: '', date: null, total: null, major: '', minor: '', method: '', check: {}, models: good.length, candidates: [] };
+  var out = { store: '', date: null, total: null, major: '', minor: '', method: '', payer: '', check: {}, models: good.length, candidates: [] };
   if (!vals.length) return out;
   var today = String(h.today || '');
   var digits = function (s) {
@@ -1134,8 +1141,13 @@ function ocrMerge(results, h) {
     }),
   );
   out.date = d.value;
+  // 연도 없는 날짜(12/31)를 해가 바뀐 뒤 읽어서 미래가 됐으면 작년으로 (1월에 12월 알림을 읽는 경우)
+  if (out.date && today && out.date > today && out.date.slice(0, 4) === today.slice(0, 4) && out.date.slice(5) > today.slice(5)) {
+    var lastYear = String(Number(out.date.slice(0, 4)) - 1) + out.date.slice(4);
+    if (Number(today.slice(5, 7)) <= 2 && Number(out.date.slice(5, 7)) >= 11) out.date = lastYear;
+  }
   // 미래 날짜거나 1년보다 오래된 날짜는 의심
-  var suspicious = d.value && today && (d.value > today || Number(d.value.slice(0, 4)) < Number(today.slice(0, 4)) - 1);
+  var suspicious = out.date && today && (out.date > today || Number(out.date.slice(0, 4)) < Number(today.slice(0, 4)) - 1);
   if (suspicious) out.date = null;
   out.check.date = !d.ok || good.length < 2 || !!suspicious;
   // 분류: 목록에 있는 것만. 여러 번 나온 것 먼저
@@ -1180,6 +1192,17 @@ function ocrMerge(results, h) {
   var mm = agreed(methods);
   out.method = mm.value || '';
   out.check.method = !mm.ok;
+  // 결제자: 알림의 이름 (목록에 있는 것만)
+  out.payer =
+    agreed(
+      vals
+        .map(function (v) {
+          return v.payer;
+        })
+        .filter(function (x) {
+          return x && (h.payers || []).indexOf(x) >= 0;
+        }),
+    ).value || '';
   // 가게 이름: 가장 짧은 것 (지점명 등 군더더기 적은 쪽)
   out.store = vals
     .map(function (v) {

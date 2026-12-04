@@ -596,6 +596,24 @@ test('무료 모델 실패 이유를 알기 쉽게 + 생각만 하고 답한 모
   assert.equal(calls[0], 'qwen/qwen-b:free', '잘 된 모델부터');
 });
 
+test('카드 결제 알림: 결제자 이름, 해 바뀐 날짜, 지점명, 누적 금액 안내', () => {
+  const core = require('../sheet/core.js');
+  const h = { today: '2027-01-03', categories: [{ major: '생활비', minors: ['외식/배달'] }], methods: ['현대', '국민'], payers: ['민준', '서연'] };
+  const p = core.ocrPrompt(h);
+  assert.match(p, /누적/);
+  assert.match(p, /민준, 서연/);
+  assert.ok(core.ocrSchema(h).properties.payer.enum.includes('서연'));
+  const v = (store, date, payer) => ({ ok: true, value: { store, date, total: 13500, totalText: '13,500원', items: [], payText: '현대 네이버', payer, major: '생활비', minor: '외식/배달', method: '현대' } });
+  const m = core.ocrMerge([v('동대문떡볶이철산점', '2027-12-04', '서연'), v('동대문떡볶이', '2027-12-04', '서연')], h);
+  assert.equal(m.date, '2026-12-04', '1월에 읽은 12월 알림은 작년');
+  assert.equal(m.check.date, false);
+  assert.equal(m.payer, '서연');
+  assert.equal(m.store, '동대문떡볶이');
+  assert.equal(m.total, 13500);
+  // 목록에 없는 이름은 무시
+  assert.equal(core.ocrMerge([v('a', '2026-12-04', '홍길동')], h).payer, '');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));
