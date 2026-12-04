@@ -25,40 +25,50 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
   );
 }
 
-const GUIDE: Record<OcrProvider, { title: string; badge: string; prefix: string; url: string; urlLabel: string; steps: React.ReactNode[] }> = {
+const B = ({ children }: { children: React.ReactNode }) => (
+  <Txt v="body" weight="700">
+    {children}
+  </Txt>
+);
+
+const GUIDE: Record<OcrProvider, { title: string; badge: string; prefix: string; url: string; urlLabel: string; steps: React.ReactNode[]; note?: string }> = {
   claude: {
     title: 'Claude (기본)',
-    badge: 'Max 크레딧으로 무료',
+    badge: 'Max 구독의 월 API 크레딧으로 무료',
     prefix: 'sk-ant-',
-    url: 'https://console.anthropic.com/settings/keys',
-    urlLabel: 'Claude Console 열기',
+    url: 'https://claude.ai/settings/billing',
+    urlLabel: '1단계: claude.ai 결제 설정 열기',
     steps: [
       <Txt key="1" v="body">
-        claude.ai → <Txt v="body" weight="700">설정 → 결제(Billing)</Txt>에서 Claude Console 조직을 연결해 매달 받는 API 크레딧을 받아요
+        사파리에서 <B>claude.ai → 설정 → 결제</B> 를 열고, <B>API 크레딧</B> 항목에서 <B>조직 연결</B>을 눌러요. (앱 말고 웹 브라우저에서만 보여요)
       </Txt>,
       <Txt key="2" v="body">
-        Claude Console에서 <Txt v="body" weight="700">API Keys → Create Key</Txt> → 이름은 아무거나(예: 가계부)
+        <B>platform.claude.com</B> 에 같은 이메일로 로그인 → <B>API Keys → Create Key</B>. 이름은 아무거나(예: 가계부)
       </Txt>,
       <Txt key="3" v="body">
-        <Txt v="body" weight="700">sk-ant-</Txt>로 시작하는 키를 복사해서 아래에 붙여넣어요 (한 번만 보여 줘요)
+        <B>sk-ant-</B>로 시작하는 키를 <B>복사</B>하고, 돌아와서 아래 <B>[붙여넣고 등록]</B>을 눌러요
       </Txt>,
     ],
+    note: 'Max를 시작하고 7일이 지나야 API 크레딧 항목이 보여요. 그 전에는 아래 무료 모델만 등록해 두면 돼요.',
   },
   openrouter: {
     title: '무료 모델 (예비)',
-    badge: 'Claude가 안 될 때 자동으로',
+    badge: 'Claude가 없거나 안 될 때 자동으로 사용',
     prefix: 'sk-or-',
     url: 'https://openrouter.ai/settings/keys',
     urlLabel: 'openrouter.ai 열기',
     steps: [
-      <Txt key="1" v="body">OpenRouter에 구글 계정으로 가입해요 (카드 등록 필요 없어요)</Txt>,
+      <Txt key="1" v="body">
+        위 버튼으로 OpenRouter에 들어가 <B>구글 계정으로 가입</B>해요. 카드 등록이나 충전은 하지 마세요.
+      </Txt>,
       <Txt key="2" v="body">
-        <Txt v="body" weight="700">Keys → Create Key</Txt> → 이름은 아무거나, Credit limit은 0으로
+        <B>Create Key</B>를 누르고{'\n'}· Name: 아무거나{'\n'}· Expiration: <B>No expiration</B>{'\n'}· Credit limit: <B>1</B> (0이면 무료 모델도 막혀요){'\n'}· Reset limit: N/A 그대로
       </Txt>,
       <Txt key="3" v="body">
-        <Txt v="body" weight="700">sk-or-</Txt>로 시작하는 키를 복사해서 아래에 붙여넣어요
+        <B>sk-or-</B>로 시작하는 키를 <B>복사</B>하고, 돌아와서 아래 <B>[붙여넣고 등록]</B>을 눌러요
       </Txt>,
     ],
+    note: '키는 만들 때 한 번만 보여요. 놓쳤으면 새로 만들면 돼요. 카드를 등록하지 않았으면 돈이 나갈 일은 없어요.',
   },
 };
 
@@ -66,6 +76,7 @@ function KeyCard({ provider, on, onSaved }: { provider: OcrProvider; on: boolean
   const L = useLedger();
   const g = GUIDE[provider];
   const [open, setOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -77,6 +88,7 @@ function KeyCard({ provider, on, onSaved }: { provider: OcrProvider; on: boolean
       const s = await L.backend.ocrSetKey(provider, value.trim());
       setKey('');
       setOpen(false);
+      setTyping(false);
       onSaved(s, value ? `${g.title} 키를 등록했어요` : `${g.title} 키를 지웠어요`);
     } catch (e: any) {
       setError(e?.message || '등록하지 못했어요');
@@ -84,15 +96,24 @@ function KeyCard({ provider, on, onSaved }: { provider: OcrProvider; on: boolean
       setBusy(false);
     }
   };
-  const paste = async () => {
+  // 키보드 없이: 복사해 둔 키를 바로 읽어서 등록
+  const pasteAndSave = async () => {
+    setError('');
     const t = (await Clipboard.getStringAsync().catch(() => '')).trim();
-    if (t) setKey(t);
+    if (!t) return setError('복사된 키가 없어요. 키를 먼저 복사해 주세요. (안 되면 [직접 입력]을 써 주세요)');
+    if (!t.startsWith(g.prefix)) return setError(`복사된 글자가 ${g.prefix}로 시작하지 않아요. 키를 다시 복사해 주세요.`);
+    await save(t);
+  };
+  // 직접 입력할 때 키보드에 가리지 않게 입력칸을 화면 가운데로
+  const focusIntoView = (e: any) => {
+    const el = e?.target as HTMLElement | undefined;
+    if (Platform.OS === 'web' && el?.scrollIntoView) setTimeout(() => el.scrollIntoView({ block: 'center', behavior: 'smooth' }), 350);
   };
   const show = open || !on;
   return (
     <View style={styles.card}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View>
+      <View style={styles.head}>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Txt v="subhead" weight="700">
             {g.title}
           </Txt>
@@ -105,13 +126,14 @@ function KeyCard({ provider, on, onSaved }: { provider: OcrProvider; on: boolean
         </Txt>
       </View>
       {on && !open && (
-        <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
-          <Button title="키 바꾸기" kind="secondary" size="sm" onPress={() => setOpen(true)} style={{ flex: 1 }} />
-          <Button title="키 지우기" kind="secondary" size="sm" onPress={() => save('')} loading={busy} style={{ flex: 1 }} />
+        <View style={styles.row}>
+          <Button title="키 바꾸기" kind="secondary" size="sm" onPress={() => setOpen(true)} style={styles.half} />
+          <Button title="키 지우기" kind="secondary" size="sm" onPress={() => save('')} loading={busy} style={styles.half} />
         </View>
       )}
       {show && L.config.mode === 'sheet' && (
         <>
+          <Button title={g.urlLabel} kind="secondary" size="md" onPress={() => Linking.openURL(g.url)} style={{ marginTop: 14 }} />
           <View style={{ gap: 12, marginTop: 14 }}>
             {g.steps.map((st, i) => (
               <Step key={i} n={i + 1}>
@@ -119,26 +141,38 @@ function KeyCard({ provider, on, onSaved }: { provider: OcrProvider; on: boolean
               </Step>
             ))}
           </View>
-          <Button title={g.urlLabel} kind="secondary" size="sm" onPress={() => Linking.openURL(g.url)} style={{ marginTop: 12, alignSelf: 'flex-start' }} />
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
-            <TextInput
-              style={[styles.input, noOutline]}
-              value={key}
-              onChangeText={setKey}
-              placeholder={`${g.prefix}...`}
-              placeholderTextColor={colors.text4}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-            />
-            <Button title="붙여넣기" kind="secondary" size="md" onPress={paste} />
-          </View>
+          {!!g.note && (
+            <Txt v="caption" color={colors.text3} style={{ marginTop: 10 }}>
+              {g.note}
+            </Txt>
+          )}
           {!!error && (
-            <Txt v="label" color={colors.red} style={{ marginTop: 10 }}>
+            <Txt v="label" color={colors.red} style={{ marginTop: 12 }}>
               {error}
             </Txt>
           )}
-          <Button title="등록" onPress={() => save(key)} disabled={!key.trim()} loading={busy} style={{ marginTop: 12 }} />
+          <Button title="📋 복사한 키 붙여넣고 등록" onPress={pasteAndSave} loading={busy && !typing} style={{ marginTop: 14 }} />
+          {typing ? (
+            <View style={{ marginTop: 10, gap: 8 }}>
+              <TextInput
+                style={[styles.input, noOutline]}
+                value={key}
+                onChangeText={setKey}
+                onFocus={focusIntoView}
+                placeholder={`${g.prefix}...`}
+                placeholderTextColor={colors.text4}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                returnKeyType="done"
+                onSubmitEditing={() => key.trim() && save(key)}
+              />
+              <Button title="입력한 키 등록" kind="secondary" size="md" onPress={() => save(key)} disabled={!key.trim()} loading={busy} />
+            </View>
+          ) : (
+            <Button title="직접 입력하기" kind="secondary" size="sm" onPress={() => setTyping(true)} style={{ marginTop: 8, alignSelf: 'center' }} />
+          )}
+          {on && <Button title="취소" kind="secondary" size="sm" onPress={() => setOpen(false)} style={{ marginTop: 8, alignSelf: 'center' }} />}
         </>
       )}
     </View>
@@ -171,13 +205,13 @@ export default function OcrSettings() {
   return (
     <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
       <TopBar title="영수증 인식" bg={colors.bgGray} />
-      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scroll, { paddingBottom: 320 }]} keyboardShouldPersistTaps="handled">
         <View style={styles.card}>
           <Txt v="subhead" weight="700">
             {mode}
           </Txt>
           <Txt v="label" color={colors.text2} style={{ marginTop: 6 }}>
-            지출 입력의 [영수증 찍어서 입력]을 누르면 AI 두 개가 따로 읽고 맞춰 봐요. Claude가 있으면 Claude Haiku + 무료 모델로 읽고, 둘이 다르면 Claude Opus가 한 번 더 봐요. Claude를 못 쓰게 되면(크레딧 소진 등) 무료 모델 두 개로 자동으로 바뀌어요.
+            {'지출 입력에서 [영수증 찍어서 입력]을 누르면 AI 두 개가 따로 읽고 서로 맞춰 봐요.\n· Claude 키가 있으면: Claude + 무료 모델로 읽고, 다르면 Claude가 한 번 더 판정\n· Claude를 못 쓰면(키 없음·크레딧 소진): 무료 모델 두 개로 자동 전환\n\n처음이면 아래 무료 모델 키부터 등록해 보세요.'}
           </Txt>
           {!!status && (
             <Txt v="caption" color={colors.text3} style={{ marginTop: 8 }}>
@@ -219,6 +253,9 @@ const styles = StyleSheet.create({
   scroll: { padding: 16, paddingTop: 4, paddingBottom: 40, gap: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
   card: { backgroundColor: colors.bg, borderRadius: radius.lg, padding: 20 },
   num: { width: 22, height: 22, borderRadius: 11, backgroundColor: colors.primarySoft, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
-  input: { flex: 1, fontFamily: font, backgroundColor: colors.fill, borderRadius: radius.md, paddingHorizontal: 14, height: 48, fontSize: 15, color: colors.text },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  row: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  half: { flex: 1, minWidth: 0, paddingHorizontal: 8 },
+  input: { width: '100%', minWidth: 0, fontFamily: font, backgroundColor: colors.fill, borderRadius: radius.md, paddingHorizontal: 14, height: 48, fontSize: 15, color: colors.text },
   note: { backgroundColor: colors.bg, borderRadius: radius.lg, padding: 16 },
 });
