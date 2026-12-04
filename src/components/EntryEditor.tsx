@@ -62,7 +62,7 @@ function TopBar({ title, onBack }: { title?: string; onBack?: () => void }) {
 
 const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {};
 
-export default function EntryEditor({ row, switcher, presetMethod }: { row: SheetRow | null; switcher?: ReactNode; presetMethod?: string }) {
+export default function EntryEditor({ row, switcher, presetMethod, onCancel }: { row: SheetRow | null; switcher?: ReactNode; presetMethod?: string; onCancel?: () => void }) {
   const L = useLedger();
   const data = L.data!;
   const me = L.config.me;
@@ -305,7 +305,7 @@ export default function EntryEditor({ row, switcher, presetMethod }: { row: Shee
   // ───────── 2단계: 상세 ─────────
   return (
     <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
-      <TopBar title={mode === 'edit' ? '내역 수정' : undefined} onBack={mode === 'edit' ? undefined : () => setStep('amount')} />
+      <TopBar title={mode === 'edit' ? '내역 수정' : undefined} onBack={mode === 'edit' ? onCancel : () => setStep('amount')} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={styles.detail} keyboardShouldPersistTaps="handled">
           <Pressy onPress={() => setStep('amount')} style={styles.amountRow} scale={0.98}>
