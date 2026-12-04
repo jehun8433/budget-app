@@ -543,14 +543,14 @@ function ocrModels_() {
     })
     .filter(Boolean);
   var cache = CacheService.getScriptCache();
-  var cached = cache.get('ocr_models3');
+  var cached = cache.get('ocr_models4');
   var list;
   if (cached) list = JSON.parse(cached);
   else {
     var res = UrlFetchApp.fetch(OCR_API + '/models', { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) throw new Error('무료 모델 목록을 받지 못했어요 (' + res.getResponseCode() + ')');
     list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
-    cache.put('ocr_models3', JSON.stringify(list), 21600);
+    cache.put('ocr_models4', JSON.stringify(list), 21600);
   }
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
   var stats = JSON.parse(PropertiesService.getScriptProperties().getProperty('OCR_STATS') || '{}');

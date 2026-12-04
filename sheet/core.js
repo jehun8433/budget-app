@@ -955,23 +955,16 @@ function ledgerSeedYear(tab, tabs) {
  * 무료 AI 모델 두 개가 같은 영수증을 따로 읽고, 결과를 맞춰 봐요.
  * 두 모델이 같은 값을 내면 '확인됨', 다르면 '확인 필요'로 표시해요.
  */
-// 구글 gemma 무료판은 위쪽(구글 서버)에서 자주 막혀서 맨 뒤로
-var OCR_PREFER = [/nemotron/i, /qwen/i, /particle/i, /llama/i, /mistral|pixtral/i, /gemma/i];
+// 2026-12 실제 영수증으로 시험한 순서: nemotron VL(3/3 정확) → particle(빠르지만 자주 붐빔) → nemotron nano(3/3, 느림) → gemma(구글 쪽에서 늘 막힘)
+var OCR_PREFER = [/nemotron.*vl/i, /particle/i, /nemotron/i, /qwen/i, /llama/i, /mistral|pixtral/i, /gemma/i];
 
-/** OpenRouter 모델 목록에서 무료·사진 입력 가능 모델을 골라 선호 순서로 정렬 (회사가 겹치지 않게 앞쪽에) */
+/** OpenRouter 모델 목록에서 무료(:free)·사진 입력 가능 모델을 골라 선호 순서로 정렬 */
 function ocrPickModels(list) {
   var ok = (list || []).filter(function (m) {
     var id = String(m.id || '');
     var mods = (m.architecture && m.architecture.input_modalities) || [];
-    // 글자값뿐 아니라 사진값·요청값까지 전부 0원이어야 무료 (사진값만 받는 모델이 섞이면 크레딧 오류가 남)
-    var p = m.pricing || {};
-    var keys = Object.keys(p);
-    var free =
-      /:free$/.test(id) ||
-      (keys.length > 0 &&
-        keys.every(function (k) {
-          return !(Number(p[k]) > 0);
-        }));
+    // ':free' 모델만. (가격 '-1'은 '그때그때 다름'이라 유료 라우터일 수 있음 → 크레딧 오류의 원인이었음)
+    var free = /:free$/.test(id);
     return free && mods.indexOf('image') >= 0 && id !== 'openrouter/free';
   });
   var rank = function (id) {
@@ -981,25 +974,9 @@ function ocrPickModels(list) {
   ok.sort(function (a, b) {
     return rank(a.id) - rank(b.id) || (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
   });
-  return ocrSpreadOrgs(
-    ok.map(function (m) {
-      return m.id;
-    }),
-  );
-}
-
-/** 순서는 유지하되 회사가 겹치지 않는 모델을 앞쪽에 (서로 다른 AI끼리 맞춰 보도록) */
-function ocrSpreadOrgs(ids) {
-  var firsts = [], rest = [], seen = {};
-  ids.forEach(function (id) {
-    var org = String(id).split('/')[0];
-    if (seen[org]) rest.push(id);
-    else {
-      seen[org] = true;
-      firsts.push(id);
-    }
+  return ok.map(function (m) {
+    return m.id;
   });
-  return firsts.concat(rest);
 }
 
 /** 실제로 잘 된 모델을 앞으로: stats = {모델: [성공, 실패]}. 안 써 본 모델은 반반으로 침 */
@@ -1015,11 +992,9 @@ function ocrRankModels(ids, stats) {
   order.sort(function (a, b) {
     return b.s - a.s || a.i - b.i;
   });
-  return ocrSpreadOrgs(
-    order.map(function (o) {
-      return o.id;
-    }),
-  );
+  return order.map(function (o) {
+    return o.id;
+  });
 }
 
 /** 이번 결과를 성공/실패 횟수에 더함 (오래된 기록은 절반씩 줄여서 최근 상태를 따라가게) */

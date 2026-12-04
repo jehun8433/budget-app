@@ -440,6 +440,7 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
             { id: 'meta/text-only:free', architecture: { input_modalities: ['text'] } },
             { id: 'paid/vision', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0.1', completion: '0.1' } },
             { id: 'photo/paid', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '0', completion: '0', image: '0.001' } },
+            { id: 'openrouter/auto', architecture: { input_modalities: ['text', 'image'] }, pricing: { prompt: '-1', completion: '-1' } },
             { id: 'qwen/qwen-vl:free', architecture: { input_modalities: ['text', 'image'] } },
             { id: 'google/gemma-x:free', architecture: { input_modalities: ['text', 'image'] } },
             { id: 'google/gemma-y:free', architecture: { input_modalities: ['image', 'text'] } },
