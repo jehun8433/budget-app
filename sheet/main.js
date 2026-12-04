@@ -651,7 +651,7 @@ function ocrFreeError_(code, json) {
         : code === 429 || /rate.?limit/i.test(raw)
           ? '지금 이 무료 모델이 붐벼요 (다른 모델로 시도해요)'
           : code === 402 || /credit|key limit|insufficient/i.test(raw)
-            ? '키의 Credit limit에 걸렸어요 (1 이상으로)'
+            ? 'OpenRouter 키의 사용 한도(Credit limit)에 막혔어요 → openrouter.ai 키 설정에서 Credit limit을 1로 바꿔 주세요 (무료 모델은 돈이 안 나가요)'
             : code === 404
               ? '이 모델은 지금 쓸 수 없어요'
               : code >= 500
