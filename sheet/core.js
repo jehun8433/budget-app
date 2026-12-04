@@ -992,14 +992,41 @@ function ocrPrompt(h) {
     .join('\n');
   return [
     '한국 영수증(또는 카드 결제 문자·앱 캡처) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
-    '{"store":"가게 이름","date":"YYYY-MM-DD 또는 null","total":최종 결제금액 숫자 또는 null,"total_text":"최종 결제금액이 적힌 줄을 영수증 그대로","items":[{"name":"품목","amount":숫자}],"pay_text":"결제수단 관련 글자 그대로(카드사, 카드번호 끝자리, 현금 등) 또는 null","major":"대분류","minor":"소분류","method":"결제수단 또는 null"}',
+    '{"store":"가게 이름","date":"YYYY-MM-DD","total":최종 결제금액 숫자,"total_text":"최종 결제금액이 적힌 줄을 영수증 그대로","items":[{"name":"품목","amount":숫자}],"pay_text":"결제수단 관련 글자 그대로(카드사, 카드번호 끝자리, 현금 등)","major":"대분류","minor":"소분류","method":"결제수단"}',
     '규칙:',
     '- total은 할인·포인트를 뺀 실제 결제 금액(받을금액/결제금액/승인금액/합계). 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
     '- 날짜에 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로. 오늘은 ' + (h.today || '') + '.',
-    '- 글자가 안 보이면 지어내지 말고 null.',
+    '- 글자가 안 보이거나 모르면 지어내지 말고 글자는 "", 숫자는 0.',
     '- major/minor는 반드시 아래 목록에서 고르세요:\n' + cats,
-    '- method는 다음 중 하나 또는 null: ' + (h.methods || []).join(', '),
+    '- method는 다음 중 하나, 모르면 "": ' + (h.methods || []).join(', '),
   ].join('\n');
+}
+
+/** Claude 구조화 출력용 JSON 스키마 (모르는 값은 "" / 0) */
+function ocrSchema(h) {
+  var str = { type: 'string' };
+  var majors = (h.categories || []).map(function (c) {
+    return c.major;
+  });
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['store', 'date', 'total', 'total_text', 'items', 'pay_text', 'major', 'minor', 'method'],
+    properties: {
+      store: str,
+      date: str,
+      total: { type: 'integer' },
+      total_text: str,
+      items: {
+        type: 'array',
+        items: { type: 'object', additionalProperties: false, required: ['name', 'amount'], properties: { name: str, amount: { type: 'integer' } } },
+      },
+      pay_text: str,
+      major: majors.length ? { type: 'string', enum: majors.concat(['']) } : str,
+      minor: str,
+      method: (h.methods || []).length ? { type: 'string', enum: h.methods.concat(['']) } : str,
+    },
+  };
 }
 
 function ocrNum(v) {
@@ -1166,5 +1193,6 @@ if (typeof module !== 'undefined' && module.exports) {
     ocrPrompt: ocrPrompt,
     ocrParse: ocrParse,
     ocrMerge: ocrMerge,
+    ocrSchema: ocrSchema,
   };
 }

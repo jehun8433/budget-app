@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
 import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
-import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrResponse, OcrStatus, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
+import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -22,11 +22,11 @@ export interface Backend {
   batch(ops: BatchOp[]): Promise<SaveResponse>; // 결과는 첫 작업 기준
   newYear(year: number): Promise<SaveResponse>; // 새 연도 지출 탭 만들기
   ocrStatus(): Promise<OcrStatus>;
-  ocrSetKey(key: string): Promise<OcrStatus>; // 빈 문자열이면 키 지우기
+  ocrSetKey(provider: OcrProvider, key: string): Promise<OcrStatus>; // 빈 문자열이면 키 지우기
   ocrReceipt(image: string, hints: OcrHints): Promise<OcrResponse>; // image: JPEG base64
 }
 
-export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | 'NO_YEAR_TAB' | 'OCR_NO_KEY' | 'OCR_BAD_KEY' | 'OCR_BAD_IMAGE' | '';
+export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | 'NO_YEAR_TAB' | 'OCR_NO_KEY' | 'OCR_BAD_KEY' | 'OCR_BAD_IMAGE' | 'OCR_LIMIT' | '';
 
 export class LedgerError extends Error {
   code: ErrorCode;
@@ -88,7 +88,7 @@ export function sheetBackend(url: string, pin: string): Backend {
     batch: (ops) => save({ action: 'batch', ops }),
     newYear: (year) => save({ action: 'ledger.newYear', year }),
     ocrStatus: async () => (await post({ action: 'ocr.status' })).result,
-    ocrSetKey: async (key) => (await post({ action: 'ocr.setKey', key })).result,
+    ocrSetKey: async (provider, key) => (await post({ action: 'ocr.setKey', provider, key })).result,
     ocrReceipt: async (image, hints) => (await post({ action: 'ocr.receipt', image, hints })).result,
   };
 }
@@ -219,15 +219,16 @@ export function demoBackend(): Backend {
       method: '국민',
     });
     const results = [
-      { model: 'google/gemma (체험)', ok: true, value: v(11500, '외식/배달'), ms: 1500 },
-      { model: 'qwen/qwen (체험)', ok: true, value: { ...v(11500, '외식/배달'), date: null }, ms: 1500 },
+      { model: 'claude-haiku-5-5 (체험)', ok: true, value: v(11500, '외식/배달'), ms: 1500, provider: 'claude' as const },
+      { model: 'google/gemma (체험)', ok: true, value: { ...v(11500, '외식/배달'), date: null }, ms: 1500 },
     ];
-    return { results, merged: core.ocrMerge(results, hints) };
+    return { results, merged: core.ocrMerge(results, hints), engine: 'claude' as const };
   };
+  const demoStatus = { hasKey: true, claude: true, openrouter: true, models: ['claude-haiku-5-5 (체험)', 'google/gemma (체험)'], usedToday: 0, dailyLimit: 30 };
   return {
     kind: 'demo',
-    ocrStatus: async () => ({ hasKey: true, models: ['google/gemma (체험)', 'qwen/qwen (체험)'] }),
-    ocrSetKey: async () => ({ hasKey: true, models: ['google/gemma (체험)', 'qwen/qwen (체험)'] }),
+    ocrStatus: async () => demoStatus,
+    ocrSetKey: async () => demoStatus,
     ocrReceipt: (_image, hints) => demoOcr(hints),
     load: async () => data(),
     add: (e) => wrap(() => run({ action: 'add', entry: e })),

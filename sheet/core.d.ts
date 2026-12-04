@@ -75,3 +75,4 @@ export function ocrPickModels(list: any[]): string[];
 export function ocrPrompt(h: import('../src/types').OcrHints): string;
 export function ocrParse(text: string): import('../src/types').OcrValue;
 export function ocrMerge(results: import('../src/types').OcrModelResult[], h: import('../src/types').OcrHints): import('../src/types').OcrMerged;
+export function ocrSchema(h: import('../src/types').OcrHints): object;

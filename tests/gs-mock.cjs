@@ -110,8 +110,8 @@ function loadScript(sheets, props = {}, net = { up: true }) {
     CacheService: { getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => { cache[k] = v; } }) },
     UrlFetchApp: {
       fetch: (url, opts) => {
-        if (url.startsWith('https://openrouter.ai/')) {
-          const r = net.openrouter(url, opts || {});
+        if (url.startsWith('https://openrouter.ai/') || url.startsWith('https://api.anthropic.com/')) {
+          const r = (url.startsWith('https://api.anthropic.com/') ? net.anthropic : net.openrouter)(url, opts || {});
           return { getResponseCode: () => r.code, getContentText: () => JSON.stringify(r.body) };
         }
         net.calls = (net.calls || 0) + 1;

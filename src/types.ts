@@ -218,13 +218,20 @@ export interface OcrModelResult {
   value?: OcrValue;
   error?: string;
   ms?: number;
+  provider?: 'claude';
 }
 export interface OcrResponse {
   merged: OcrMerged;
   results: OcrModelResult[];
+  engine?: 'claude' | 'free' | 'free-fallback';
 }
 export interface OcrStatus {
   hasKey: boolean;
+  claude?: boolean;
+  openrouter?: boolean;
   models: string[];
+  usedToday?: number;
+  dailyLimit?: number;
   error?: string;
 }
+export type OcrProvider = 'claude' | 'openrouter';

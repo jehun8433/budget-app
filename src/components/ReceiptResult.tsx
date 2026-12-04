@@ -15,12 +15,15 @@ export function ReceiptReading({ visible }: { visible: boolean }) {
       <View style={{ alignItems: 'center', gap: 14, paddingVertical: 16 }}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Txt v="body" color={colors.text2} align="center">
-          {'AI 두 개가 따로 읽고 서로 맞춰 보고 있어요\n무료 서버라 10~30초쯤 걸릴 수 있어요'}
+          {'AI 두 개가 따로 읽고 서로 맞춰 보고 있어요\n보통 몇 초, 무료 모델로 넘어가면 30초까지 걸려요'}
         </Txt>
       </View>
     </Sheet>
   );
 }
+
+const modelName = (id: string) =>
+  id.startsWith('claude-haiku-5-5') ? 'Claude Haiku 5.5' + id.slice(16) : id.startsWith('claude-opus-5-5') ? 'Claude Opus 5.5 (판정)' + id.slice(15) : id;
 
 type Field = { label: string; value: string; check: boolean };
 
@@ -43,7 +46,7 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
           {m.store || '영수증'}에서 읽었어요
         </Txt>
         <Txt v="caption" weight="700" color={checks ? colors.orange : colors.green}>
-          {checks ? `${checks}칸 확인 필요` : '두 AI 결과 일치'}
+          {checks ? `${checks}칸 확인 필요` : 'AI 결과 일치'}
         </Txt>
       </View>
       <View style={{ marginTop: 10, gap: 6 }}>
@@ -75,6 +78,11 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
           </View>
         </View>
       )}
+      {ocr.engine === 'free-fallback' && (
+        <Txt v="caption" color={colors.orange} style={{ marginTop: 8 }}>
+          Claude를 쓰지 못해서 무료 모델로 읽었어요 ({ocr.results.find((r) => r.provider === 'claude')?.error})
+        </Txt>
+      )}
       {checks > 0 && (
         <Txt v="caption" color={colors.text3} style={{ marginTop: 8 }}>
           주황색 칸은 아래에서 한 번 더 확인해 주세요
@@ -90,7 +98,7 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
           {ocr.results.map((r, i) => (
             <View key={r.model + i} style={styles.model}>
               <Txt v="caption" weight="700" numberOfLines={1}>
-                {r.model}
+                {modelName(r.model)}
                 {r.ms ? `  ·  ${(r.ms / 1000).toFixed(1)}초` : ''}
               </Txt>
               {r.ok && r.value ? (

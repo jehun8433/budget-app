@@ -460,39 +460,79 @@ function adapter_(ss, sh, hdr, year) {
 }
 
 
-/* ===== 영수증 인식 (OpenRouter 무료 모델) =====
- * 키는 스크립트 속성 'OPENROUTER_KEY'에만 저장해요. 앱에는 돌려주지 않아요.
- * 'OCR_MODELS'에 쉼표로 모델 이름을 적으면 그 모델을 먼저 써요.
+/* ===== 영수증 인식 =====
+ * 기본: Claude (스크립트 속성 'ANTHROPIC_KEY'). 키가 없거나 막히면(크레딧 소진 등) OpenRouter 무료 모델('OPENROUTER_KEY')로.
+ * 키는 스크립트 속성에만 저장하고 앱에는 돌려주지 않아요.
+ * 'OCR_MODELS'에 쉼표로 무료 모델 이름을 적으면 그 모델을 먼저 써요. 'OCR_DAILY_LIMIT'로 하루 횟수 제한(기본 30).
  */
 var OCR_API = 'https://openrouter.ai/api/v1';
+var CLAUDE_API = 'https://api.anthropic.com/v1';
+var CLAUDE_VERSION = '2026-10-21';
+var CLAUDE_READER = 'claude-haiku-5-5'; // 빠르고 싼 기본 읽기
+var CLAUDE_JUDGE = 'claude-opus-5-5'; // 결과가 엇갈릴 때 한 번 더
+var OCR_KEYS = { claude: 'ANTHROPIC_KEY', openrouter: 'OPENROUTER_KEY' };
+
+function ocrStatus_() {
+  var props = PropertiesService.getScriptProperties();
+  var st = { hasKey: false, claude: !!props.getProperty(OCR_KEYS.claude), openrouter: !!props.getProperty(OCR_KEYS.openrouter), models: [], usedToday: ocrUsedToday_(), dailyLimit: ocrDailyLimit_() };
+  st.hasKey = st.claude || st.openrouter;
+  if (st.claude) st.models.push(CLAUDE_READER, CLAUDE_JUDGE + ' (엇갈릴 때)');
+  if (st.openrouter) {
+    try {
+      st.models = st.models.concat(ocrModels_().slice(0, st.claude ? 2 : 4));
+    } catch (err) {
+      st.error = String(err.message || err);
+    }
+  }
+  return st;
+}
 
 function ocrAction_(body) {
   var props = PropertiesService.getScriptProperties();
   switch (body.action) {
     case 'ocr.status':
-      var st = { hasKey: !!props.getProperty('OPENROUTER_KEY'), models: [] };
-      try {
-        st.models = ocrModels_().slice(0, 4);
-      } catch (err) {
-        st.error = String(err.message || err);
-      }
-      return st;
+      return ocrStatus_();
     case 'ocr.setKey':
+      var provider = body.provider === 'claude' ? 'claude' : 'openrouter';
       var key = String(body.key || '').trim();
       if (!key) {
-        props.deleteProperty('OPENROUTER_KEY');
-        return { hasKey: false, models: [] };
+        props.deleteProperty(OCR_KEYS[provider]);
+        return ocrStatus_();
       }
-      if (!/^sk-or-[\w-]{10,}$/.test(key)) throw codeError_('OCR_BAD_KEY', "OpenRouter 키는 'sk-or-'로 시작해요. 다시 복사해 주세요.");
-      var chk = UrlFetchApp.fetch(OCR_API + '/key', { headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true });
-      if (chk.getResponseCode() === 401 || chk.getResponseCode() === 403) throw codeError_('OCR_BAD_KEY', 'OpenRouter가 이 키를 받지 않아요. 키를 다시 확인해 주세요.');
-      props.setProperty('OPENROUTER_KEY', key);
-      return { hasKey: true, models: ocrModels_().slice(0, 4) };
+      if (provider === 'claude') {
+        if (!/^sk-ant-[\w-]{10,}$/.test(key)) throw codeError_('OCR_BAD_KEY', "Claude API 키는 'sk-ant-'로 시작해요. 다시 복사해 주세요.");
+        var c = UrlFetchApp.fetch(CLAUDE_API + '/models', { headers: { 'x-api-key': key, 'anthropic-version': CLAUDE_VERSION }, muteHttpExceptions: true });
+        if (c.getResponseCode() === 401 || c.getResponseCode() === 403) throw codeError_('OCR_BAD_KEY', 'Claude가 이 키를 받지 않아요. 키를 다시 확인해 주세요.');
+      } else {
+        if (!/^sk-or-[\w-]{10,}$/.test(key)) throw codeError_('OCR_BAD_KEY', "OpenRouter 키는 'sk-or-'로 시작해요. 다시 복사해 주세요.");
+        var o = UrlFetchApp.fetch(OCR_API + '/key', { headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true });
+        if (o.getResponseCode() === 401 || o.getResponseCode() === 403) throw codeError_('OCR_BAD_KEY', 'OpenRouter가 이 키를 받지 않아요. 키를 다시 확인해 주세요.');
+      }
+      props.setProperty(OCR_KEYS[provider], key);
+      return ocrStatus_();
     case 'ocr.receipt':
-      return ocrReceipt_(props.getProperty('OPENROUTER_KEY'), body.image, body.hints || {});
+      return ocrReceipt_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image, body.hints || {});
     default:
       throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
   }
+}
+
+/* 하루 사용 횟수 (PIN이 새도 크레딧이 새지 않게) */
+function ocrDailyLimit_() {
+  var n = Number(PropertiesService.getScriptProperties().getProperty('OCR_DAILY_LIMIT'));
+  return n > 0 ? n : 30;
+}
+function ocrToday_() {
+  return Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+}
+function ocrUsedToday_() {
+  var v = String(PropertiesService.getScriptProperties().getProperty('OCR_USED') || '').split(':');
+  return v[0] === ocrToday_() ? Number(v[1]) || 0 : 0;
+}
+function ocrCount_() {
+  var used = ocrUsedToday_();
+  if (used >= ocrDailyLimit_()) throw codeError_('OCR_LIMIT', '오늘 영수증 인식을 ' + used + '번 써서 더는 못 써요. 내일 다시 쓰거나 직접 입력해 주세요.');
+  PropertiesService.getScriptProperties().setProperty('OCR_USED', ocrToday_() + ':' + (used + 1));
 }
 
 function ocrModels_() {
@@ -519,6 +559,7 @@ function ocrModels_() {
   );
 }
 
+/* --- 요청 만들기 --- */
 function ocrRequest_(key, model, prompt, image) {
   return {
     url: OCR_API + '/chat/completions',
@@ -543,13 +584,43 @@ function ocrRequest_(key, model, prompt, image) {
   };
 }
 
+function claudeRequest_(key, model, prompt, image, hints, effort) {
+  return {
+    url: CLAUDE_API + '/messages',
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': CLAUDE_VERSION },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: model,
+      max_tokens: 8000,
+      output_config: { effort: effort, format: { type: 'json_schema', schema: ocrSchema(hints) } },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+            { type: 'text', text: prompt },
+          ],
+        },
+      ],
+    }),
+  };
+}
+
+/* --- 응답 읽기 --- */
+function ocrJson_(res) {
+  try {
+    return JSON.parse(res.getContentText());
+  } catch (err) {
+    return null;
+  }
+}
+
 function ocrReadResponse_(model, res, ms) {
   var r = { model: model, ok: false, ms: ms };
   var code = res.getResponseCode();
-  var json = null;
-  try {
-    json = JSON.parse(res.getContentText());
-  } catch (err) {}
+  var json = ocrJson_(res);
   if (code !== 200 || !json || json.error) {
     r.error = code === 429 ? '오늘 무료 사용량을 다 썼거나 붐벼요' : (json && json.error && json.error.message) || 'HTTP ' + code;
     return r;
@@ -571,38 +642,114 @@ function ocrReadResponse_(model, res, ms) {
   return r;
 }
 
-function ocrReceipt_(key, image, hints) {
-  if (!key) throw codeError_('OCR_NO_KEY', '영수증 인식을 쓰려면 OpenRouter 키를 먼저 등록해 주세요');
+function claudeReadResponse_(model, res, ms) {
+  var r = { model: model, ok: false, ms: ms, provider: 'claude' };
+  var code = res.getResponseCode();
+  var json = ocrJson_(res);
+  if (code !== 200 || !json || json.type === 'error') {
+    var e = (json && json.error) || {};
+    r.error =
+      code === 401 || code === 403
+        ? 'Claude 키가 맞지 않아요'
+        : code === 402 || /credit|billing/i.test(e.message || '')
+          ? 'Claude 크레딧이 없어요'
+          : code === 429
+            ? 'Claude 사용 한도에 걸렸어요'
+            : code === 529 || code >= 500
+              ? 'Claude 서버가 붐벼요'
+              : e.message || 'HTTP ' + code;
+    return r;
+  }
+  if (json.stop_reason === 'refusal' || json.stop_reason === 'max_tokens') {
+    r.error = json.stop_reason === 'refusal' ? 'Claude가 이 사진을 읽지 않았어요' : '결과가 너무 길어요';
+    return r;
+  }
+  var text = (json.content || [])
+    .filter(function (b) {
+      return b.type === 'text';
+    })
+    .map(function (b) {
+      return b.text;
+    })
+    .join('');
+  try {
+    r.value = ocrParse(text);
+    r.ok = true;
+  } catch (err) {
+    r.error = '결과를 읽지 못했어요';
+  }
+  return r;
+}
+
+function ocrOk_(results) {
+  return results.filter(function (r) {
+    return r.ok;
+  }).length;
+}
+
+function ocrDisagree_(m) {
+  return !!(m.check.total || m.check.date || m.check.category);
+}
+
+/**
+ * 1) Claude Haiku + 무료 모델 하나를 동시에 → 2) 엇갈리거나 하나뿐이면 Claude Opus가 한 번 더 읽어 판정
+ * Claude가 안 되면(키 없음·크레딧 소진·한도) 무료 모델 두 개로 교차 확인
+ */
+function ocrReceipt_(claudeKey, freeKey, image, hints) {
+  if (!claudeKey && !freeKey) throw codeError_('OCR_NO_KEY', '영수증 인식을 쓰려면 Claude나 OpenRouter 키를 먼저 등록해 주세요');
   image = String(image || '');
   if (!image || image.length > 6000000) throw codeError_('OCR_BAD_IMAGE', '사진이 없거나 너무 커요');
+  ocrCount_();
   var prompt = ocrPrompt(hints);
-  var models = ocrModels_();
+  var free = [];
+  if (freeKey) {
+    try {
+      free = ocrModels_();
+    } catch (err) {
+      free = [];
+    }
+  }
   var results = [];
   var next = 0;
-  // 두 모델 동시에. 실패한 만큼 다음 모델로 한 번 더 (최대 두 번)
-  for (var round = 0; round < 2; round++) {
-    var need = 2 - results.filter(function (r) {
-      return r.ok;
-    }).length;
-    var batch = models.slice(next, next + need);
-    next += batch.length;
-    if (!batch.length) break;
+  var run = function (reqs) {
     var t0 = Date.now();
     var responses = UrlFetchApp.fetchAll(
-      batch.map(function (m) {
-        return ocrRequest_(key, m, prompt, image);
+      reqs.map(function (q) {
+        return q.req;
       }),
     );
     var ms = Date.now() - t0;
     responses.forEach(function (res, i) {
-      results.push(ocrReadResponse_(batch[i], res, ms));
+      results.push(reqs[i].read(reqs[i].model, res, ms));
     });
-    if (
-      results.filter(function (r) {
-        return r.ok;
-      }).length >= 2
-    )
-      break;
+  };
+  var freeReq = function (m) {
+    return { model: m, req: ocrRequest_(freeKey, m, prompt, image), read: ocrReadResponse_ };
+  };
+  var claudeReq = function (m, effort) {
+    return { model: m, req: claudeRequest_(claudeKey, m, prompt, image, hints, effort), read: claudeReadResponse_ };
+  };
+
+  var claudeOk = false;
+  if (claudeKey) {
+    var first = [claudeReq(CLAUDE_READER, 'low')];
+    if (free.length) first.push(freeReq(free[next++]));
+    run(first);
+    claudeOk = results[0].ok;
+    if (claudeOk) {
+      var m = ocrMerge(results, hints);
+      if (ocrOk_(results) < 2 || ocrDisagree_(m)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
+      return { merged: ocrMerge(results, hints), results: results, engine: 'claude' };
+    }
   }
-  return { merged: ocrMerge(results, hints), results: results };
+  // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 두 번 더
+  for (var round = 0; round < 2 && free.length; round++) {
+    var need = 2 - ocrOk_(results);
+    if (need <= 0) break;
+    var batch = free.slice(next, next + need);
+    next += batch.length;
+    if (!batch.length) break;
+    run(batch.map(freeReq));
+  }
+  return { merged: ocrMerge(results, hints), results: results, engine: claudeKey ? 'free-fallback' : 'free' };
 }

@@ -486,6 +486,74 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
   assert.equal(JSON.stringify([sh.grid, sh.formulas, ss.sheets.length]), before, '시트는 한 칸도 안 바뀜');
 });
 
+test('영수증 인식: Claude 기본 → 엇갈리면 Opus 판정 → 크레딧 없으면 무료 모델로, 하루 횟수 제한', () => {
+  const sh = makeSheet();
+  const props = { PIN: '1234', OPENROUTER_KEY: 'sk-or-v1-good0000000', OCR_DAILY_LIMIT: '4' };
+  const net = { up: true };
+  const calls = [];
+  const answer = (r) => JSON.stringify({ store: '피자집', date: r.date, total: r.total, total_text: `합계 ${r.total}`, items: [], pay_text: '', major: '생활비', minor: r.minor, method: '국민' });
+  const claude = { 'claude-haiku-5-5': { total: 18000, date: '2026-12-02', minor: '외식/배달' }, 'claude-opus-5-5': { total: 18000, date: '2026-12-02', minor: '외식/배달' } };
+  const free = { 'google/gemma-x:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' }, 'qwen/qwen-vl:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' } };
+  let credit = true;
+  net.anthropic = (url, opts) => {
+    assert.equal(opts.headers['anthropic-version'], '2026-10-21');
+    if (url.endsWith('/models')) return { code: opts.headers['x-api-key'] === 'sk-ant-api03-good000000' ? 200 : 401, body: {} };
+    const body = JSON.parse(opts.payload);
+    calls.push(body.model);
+    assert.equal(opts.headers['x-api-key'], 'sk-ant-api03-good000000');
+    assert.equal(body.output_config.format.type, 'json_schema');
+    assert.ok(body.output_config.format.schema.properties.major.enum.includes('생활비'));
+    assert.equal(body.messages[0].content[0].type, 'image');
+    assert.equal(body.messages[0].content[0].source.media_type, 'image/jpeg');
+    assert.ok(!('temperature' in body) && !('thinking' in body));
+    if (!credit) return { code: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } } };
+    return { code: 200, body: { stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: answer(claude[body.model]) }] } };
+  };
+  net.openrouter = (url, opts) => {
+    if (url.endsWith('/models'))
+      return { code: 200, body: { data: [{ id: 'google/gemma-x:free', architecture: { input_modalities: ['image'] } }, { id: 'qwen/qwen-vl:free', architecture: { input_modalities: ['image'] } }] } };
+    const body = JSON.parse(opts.payload);
+    calls.push(body.model);
+    return { code: 200, body: { choices: [{ message: { content: answer(free[body.model]) } }] } };
+  };
+  const { post } = loadScript([sh], props, net);
+  const p = (b) => post({ ...b, pin: '1234' });
+  assert.equal(p({ action: 'ocr.setKey', provider: 'claude', key: 'sk-or-v1-good0000000' }).code, 'OCR_BAD_KEY', 'Claude 칸에 OpenRouter 키');
+  assert.equal(p({ action: 'ocr.setKey', provider: 'claude', key: 'sk-ant-api03-bad0000000' }).code, 'OCR_BAD_KEY');
+  let r = p({ action: 'ocr.setKey', provider: 'claude', key: 'sk-ant-api03-good000000' });
+  assert.ok(r.ok, r.error);
+  assert.ok(r.result.claude && r.result.openrouter);
+  assert.ok(!JSON.stringify(r).includes('sk-ant'), '키는 돌려주지 않음');
+  const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비', '외식/배달'] }], methods: ['국민', '경남'] };
+  // 1) 일치: Haiku + 무료 하나만
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free']);
+  assert.equal(r.result.engine, 'claude');
+  assert.equal(r.result.merged.total, 18000);
+  assert.equal(r.result.merged.check.total, false);
+  // 2) 엇갈림: Opus가 판정해서 다수결
+  free['google/gemma-x:free'] = { total: 1800, date: '2026-12-02', minor: '식비' };
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free', 'claude-opus-5-5']);
+  assert.equal(r.result.merged.total, 18000);
+  assert.equal(r.result.merged.check.total, false, 'Claude 두 모델이 같으면 확정');
+  assert.equal(r.result.merged.minor, '외식/배달');
+  // 3) 크레딧 소진: 무료 모델 두 개로
+  credit = false;
+  free['google/gemma-x:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
+  r = p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free', 'qwen/qwen-vl:free']);
+  assert.equal(r.result.engine, 'free-fallback');
+  assert.match(r.result.results[0].error, /크레딧/);
+  assert.equal(r.result.merged.total, 18000);
+  assert.equal(r.result.merged.check.total, false);
+  // 4) 하루 4번 제한
+  assert.ok(p({ action: 'ocr.receipt', image: 'abc', hints }).ok);
+  assert.equal(p({ action: 'ocr.receipt', image: 'abc', hints }).code, 'OCR_LIMIT');
+  assert.equal(p({ action: 'ocr.status' }).result.usedToday, 4);
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));
