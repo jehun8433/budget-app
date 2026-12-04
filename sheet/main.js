@@ -543,20 +543,24 @@ function ocrModels_() {
     })
     .filter(Boolean);
   var cache = CacheService.getScriptCache();
-  var cached = cache.get('ocr_models2');
+  var cached = cache.get('ocr_models3');
   var list;
   if (cached) list = JSON.parse(cached);
   else {
     var res = UrlFetchApp.fetch(OCR_API + '/models', { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) throw new Error('무료 모델 목록을 받지 못했어요 (' + res.getResponseCode() + ')');
     list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
-    cache.put('ocr_models2', JSON.stringify(list), 21600);
+    cache.put('ocr_models3', JSON.stringify(list), 21600);
   }
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
+  var stats = JSON.parse(PropertiesService.getScriptProperties().getProperty('OCR_STATS') || '{}');
   return fixed.concat(
-    list.filter(function (m) {
-      return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
-    }),
+    ocrRankModels(
+      list.filter(function (m) {
+        return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
+      }),
+      stats,
+    ),
   );
 }
 
@@ -578,6 +582,10 @@ function ocrMarkBad_(results) {
     }
   });
   if (changed) cache.put('ocr_bad', JSON.stringify(bad), 21600);
+  // 모델별 성공/실패 기록 → 다음부터 잘 되는 모델을 먼저
+  var props = PropertiesService.getScriptProperties();
+  var stats = ocrAddStats(JSON.parse(props.getProperty('OCR_STATS') || '{}'), results);
+  props.setProperty('OCR_STATS', JSON.stringify(stats).slice(0, 8000));
 }
 
 /* --- 요청 만들기 --- */
@@ -789,10 +797,12 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
       return { merged: ocrMerge(results, hints), results: results, engine: 'claude' };
     }
   }
-  // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 두 번 더
+  // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 세 번.
+  // 첫 번째는 하나 더 얹어 동시에 보냄 → 하나가 붐벼도 다시 기다리지 않게
   for (var round = 0; round < 3 && free.length; round++) {
     var need = 2 - ocrOk_(results);
     if (need <= 0) break;
+    if (round === 0) need++;
     var batch = free.slice(next, next + need);
     next += batch.length;
     if (!batch.length) break;

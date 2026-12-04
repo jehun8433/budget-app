@@ -426,7 +426,11 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
   const props = { PIN: '1234' };
   const net = { up: true };
   const calls = [];
-  const reply = { 'google/gemma-x:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' }, 'qwen/qwen-vl:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' } };
+  const reply = {
+    'google/gemma-x:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' },
+    'qwen/qwen-vl:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' },
+    'google/gemma-y:free': { total: 18000, date: '2026-12-02', minor: '외식/배달' },
+  };
   net.openrouter = (url, opts) => {
     if (url.endsWith('/models'))
       return {
@@ -461,7 +465,7 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
   let r = p({ action: 'ocr.setKey', key: 'sk-or-v1-good0000000' });
   assert.ok(r.ok, r.error);
   assert.equal(props.OPENROUTER_KEY, 'sk-or-v1-good0000000');
-  assert.deepEqual(r.result.models.slice(0, 2), ['google/gemma-x:free', 'qwen/qwen-vl:free'], '회사가 다른 무료 사진 모델 두 개');
+  assert.deepEqual(r.result.models, ['qwen/qwen-vl:free', 'google/gemma-x:free', 'google/gemma-y:free'], '무료 사진 모델만, 회사가 다른 것부터 (사진값 받는 모델 빠짐)');
   assert.ok(!JSON.stringify(p({ action: 'ocr.status' })).includes('sk-or'), '키는 돌려주지 않음');
   const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비', '외식/배달'] }], methods: ['국민', '경남'] };
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
@@ -475,15 +479,19 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
   // 금액이 다르고 한 모델이 막히면: 다음 모델로 다시, 금액은 '확인 필요'
   reply['qwen/qwen-vl:free'] = { total: 1800, date: '2027-05-01', minor: '식비' };
   delete reply['google/gemma-x:free'];
-  reply['google/gemma-y:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
   calls.length = 0;
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.deepEqual(calls, ['google/gemma-x:free', 'qwen/qwen-vl:free', 'google/gemma-y:free']);
+  assert.deepEqual(calls, ['qwen/qwen-vl:free', 'google/gemma-x:free', 'google/gemma-y:free'], '첫 번째에 세 개를 동시에');
   const m2 = r.result.merged;
   assert.equal(m2.check.total, true);
   assert.equal(m2.check.date, true, '미래 날짜는 의심');
   assert.equal(m2.check.category, true);
   assert.equal(m2.candidates.length, 2);
+  // 붐빈 gemma-x는 잠시 건너뛰고, 기록이 좋은 모델부터
+  assert.ok(JSON.parse(props.OCR_STATS)['google/gemma-x:free'][1] >= 1, '실패 기록');
+  calls.length = 0;
+  p({ action: 'ocr.receipt', image: 'abc', hints });
+  assert.deepEqual(calls, ['qwen/qwen-vl:free', 'google/gemma-y:free']);
   assert.equal(JSON.stringify([sh.grid, sh.formulas, ss.sheets.length]), before, '시트는 한 칸도 안 바뀜');
 });
 
@@ -529,22 +537,22 @@ test('영수증 인식: Claude 기본 → 엇갈리면 Opus 판정 → 크레딧
   // 1) 일치: Haiku + 무료 하나만
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
   assert.ok(r.ok, r.error);
-  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free']);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free']);
   assert.equal(r.result.engine, 'claude');
   assert.equal(r.result.merged.total, 18000);
   assert.equal(r.result.merged.check.total, false);
   // 2) 엇갈림: Opus가 판정해서 다수결
-  free['google/gemma-x:free'] = { total: 1800, date: '2026-12-02', minor: '식비' };
+  free['qwen/qwen-vl:free'] = { total: 1800, date: '2026-12-02', minor: '식비' };
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free', 'claude-opus-5-5']);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free', 'claude-opus-5-5']);
   assert.equal(r.result.merged.total, 18000);
   assert.equal(r.result.merged.check.total, false, 'Claude 두 모델이 같으면 확정');
   assert.equal(r.result.merged.minor, '외식/배달');
   // 3) 크레딧 소진: 무료 모델 두 개로
   credit = false;
-  free['google/gemma-x:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
+  free['qwen/qwen-vl:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'google/gemma-x:free', 'qwen/qwen-vl:free']);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free', 'google/gemma-x:free']);
   assert.equal(r.result.engine, 'free-fallback');
   assert.match(r.result.results[0].error, /크레딧/);
   assert.equal(r.result.merged.total, 18000);
@@ -575,15 +583,16 @@ test('무료 모델 실패 이유를 알기 쉽게 + 생각만 하고 답한 모
   const p = (b) => post({ ...b, pin: '1234' });
   const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비'] }], methods: ['국민'] };
   let r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.deepEqual(calls.splice(0), ['google/gemma-a:free', 'qwen/qwen-b:free', 'nvidia/c:free', 'meta/d:free']);
-  const res = r.result.results;
-  assert.match(res[0].error, /Privacy/);
-  assert.ok(res[1].ok, '생각 칸에 남긴 답도 읽음');
-  assert.match(res[2].error, /length/);
+  assert.deepEqual(calls.splice(0), ['qwen/qwen-b:free', 'google/gemma-a:free', 'nvidia/c:free', 'meta/d:free'], 'gemma는 뒤로, 첫 번째는 세 개 동시에');
+  const res = Object.fromEntries(r.result.results.map((x) => [x.model, x]));
+  assert.match(res['google/gemma-a:free'].error, /Privacy/);
+  assert.ok(res['qwen/qwen-b:free'].ok, '생각 칸에 남긴 답도 읽음');
+  assert.match(res['nvidia/c:free'].error, /length/);
   assert.equal(r.result.merged.total, 5000);
   assert.equal(r.result.merged.check.total, false);
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.equal(calls[0], 'qwen/qwen-b:free', '404 난 모델은 건너뜀');
+  assert.ok(!calls.includes('google/gemma-a:free'), '404 난 모델은 건너뜀');
+  assert.equal(calls[0], 'qwen/qwen-b:free', '잘 된 모델부터');
 });
 
 console.log(`\n${pass}개 통과`);

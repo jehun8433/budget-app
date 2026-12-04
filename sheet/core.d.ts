@@ -72,6 +72,8 @@ export function ledgerUpdate(adapter: SheetAdapter, row: number, expect: RowExpe
 export function ledgerDelete(adapter: SheetAdapter, row: number, expect: RowExpect): SaveResult;
 export function ledgerTag(amount: number): string;
 export function ocrPickModels(list: any[]): string[];
+export function ocrRankModels(ids: string[], stats?: Record<string, number[]>): string[];
+export function ocrAddStats(stats: Record<string, number[]> | null, results: { model: string; ok: boolean; provider?: string }[]): Record<string, number[]>;
 export function ocrPrompt(h: import('../src/types').OcrHints): string;
 export function ocrParse(text: string): import('../src/types').OcrValue;
 export function ocrMerge(results: import('../src/types').OcrModelResult[], h: import('../src/types').OcrHints): import('../src/types').OcrMerged;

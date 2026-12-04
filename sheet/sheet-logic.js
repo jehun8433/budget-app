@@ -956,7 +956,8 @@ function ledgerSeedYear(tab, tabs) {
  * 무료 AI 모델 두 개가 같은 영수증을 따로 읽고, 결과를 맞춰 봐요.
  * 두 모델이 같은 값을 내면 '확인됨', 다르면 '확인 필요'로 표시해요.
  */
-var OCR_PREFER = [/gemma/i, /qwen/i, /nemotron/i, /llama/i, /mistral|pixtral/i];
+// 구글 gemma 무료판은 위쪽(구글 서버)에서 자주 막혀서 맨 뒤로
+var OCR_PREFER = [/nemotron/i, /qwen/i, /particle/i, /llama/i, /mistral|pixtral/i, /gemma/i];
 
 /** OpenRouter 모델 목록에서 무료·사진 입력 가능 모델을 골라 선호 순서로 정렬 (회사가 겹치지 않게 앞쪽에) */
 function ocrPickModels(list) {
@@ -981,16 +982,58 @@ function ocrPickModels(list) {
   ok.sort(function (a, b) {
     return rank(a.id) - rank(b.id) || (Number(b.context_length) || 0) - (Number(a.context_length) || 0);
   });
+  return ocrSpreadOrgs(
+    ok.map(function (m) {
+      return m.id;
+    }),
+  );
+}
+
+/** 순서는 유지하되 회사가 겹치지 않는 모델을 앞쪽에 (서로 다른 AI끼리 맞춰 보도록) */
+function ocrSpreadOrgs(ids) {
   var firsts = [], rest = [], seen = {};
-  ok.forEach(function (m) {
-    var org = String(m.id).split('/')[0];
-    if (seen[org]) rest.push(m.id);
+  ids.forEach(function (id) {
+    var org = String(id).split('/')[0];
+    if (seen[org]) rest.push(id);
     else {
       seen[org] = true;
-      firsts.push(m.id);
+      firsts.push(id);
     }
   });
   return firsts.concat(rest);
+}
+
+/** 실제로 잘 된 모델을 앞으로: stats = {모델: [성공, 실패]}. 안 써 본 모델은 반반으로 침 */
+function ocrRankModels(ids, stats) {
+  stats = stats || {};
+  var score = function (id) {
+    var s = stats[id] || [0, 0];
+    return (s[0] + 1) / (s[0] + s[1] + 2);
+  };
+  var order = ids.map(function (id, i) {
+    return { id: id, i: i, s: score(id) };
+  });
+  order.sort(function (a, b) {
+    return b.s - a.s || a.i - b.i;
+  });
+  return ocrSpreadOrgs(
+    order.map(function (o) {
+      return o.id;
+    }),
+  );
+}
+
+/** 이번 결과를 성공/실패 횟수에 더함 (오래된 기록은 절반씩 줄여서 최근 상태를 따라가게) */
+function ocrAddStats(stats, results) {
+  stats = stats || {};
+  results.forEach(function (r) {
+    if (r.provider === 'claude') return;
+    var s = stats[r.model] || [0, 0];
+    s[r.ok ? 0 : 1]++;
+    if (s[0] + s[1] > 12) s = [s[0] / 2, s[1] / 2];
+    stats[r.model] = s;
+  });
+  return stats;
 }
 
 function ocrPrompt(h) {
@@ -1210,6 +1253,8 @@ if (typeof module !== 'undefined' && module.exports) {
     ledgerSnapshotSync: ledgerSnapshotSync,
     ledgerPlanDeductions: ledgerPlanDeductions,
     ocrPickModels: ocrPickModels,
+    ocrRankModels: ocrRankModels,
+    ocrAddStats: ocrAddStats,
     ocrPrompt: ocrPrompt,
     ocrParse: ocrParse,
     ocrMerge: ocrMerge,
@@ -1762,20 +1807,24 @@ function ocrModels_() {
     })
     .filter(Boolean);
   var cache = CacheService.getScriptCache();
-  var cached = cache.get('ocr_models2');
+  var cached = cache.get('ocr_models3');
   var list;
   if (cached) list = JSON.parse(cached);
   else {
     var res = UrlFetchApp.fetch(OCR_API + '/models', { muteHttpExceptions: true });
     if (res.getResponseCode() !== 200) throw new Error('무료 모델 목록을 받지 못했어요 (' + res.getResponseCode() + ')');
     list = ocrPickModels(JSON.parse(res.getContentText()).data || []);
-    cache.put('ocr_models2', JSON.stringify(list), 21600);
+    cache.put('ocr_models3', JSON.stringify(list), 21600);
   }
   var bad = JSON.parse(cache.get('ocr_bad') || '{}');
+  var stats = JSON.parse(PropertiesService.getScriptProperties().getProperty('OCR_STATS') || '{}');
   return fixed.concat(
-    list.filter(function (m) {
-      return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
-    }),
+    ocrRankModels(
+      list.filter(function (m) {
+        return fixed.indexOf(m) < 0 && !(bad[m] > Date.now());
+      }),
+      stats,
+    ),
   );
 }
 
@@ -1797,6 +1846,10 @@ function ocrMarkBad_(results) {
     }
   });
   if (changed) cache.put('ocr_bad', JSON.stringify(bad), 21600);
+  // 모델별 성공/실패 기록 → 다음부터 잘 되는 모델을 먼저
+  var props = PropertiesService.getScriptProperties();
+  var stats = ocrAddStats(JSON.parse(props.getProperty('OCR_STATS') || '{}'), results);
+  props.setProperty('OCR_STATS', JSON.stringify(stats).slice(0, 8000));
 }
 
 /* --- 요청 만들기 --- */
@@ -2008,10 +2061,12 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
       return { merged: ocrMerge(results, hints), results: results, engine: 'claude' };
     }
   }
-  // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 두 번 더
+  // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 세 번.
+  // 첫 번째는 하나 더 얹어 동시에 보냄 → 하나가 붐벼도 다시 기다리지 않게
   for (var round = 0; round < 3 && free.length; round++) {
     var need = 2 - ocrOk_(results);
     if (need <= 0) break;
+    if (round === 0) need++;
     var batch = free.slice(next, next + need);
     next += batch.length;
     if (!batch.length) break;
