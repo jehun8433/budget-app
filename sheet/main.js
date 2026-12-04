@@ -134,17 +134,22 @@ function respond_(fn) {
 
 function loadData_() {
   var ctx = context_();
+  // 불러오기 동안은 같은 탭을 여러 번 읽지 않게 (읽기만 하는 구간이라 안전)
+  ctx.tabs.forEach(function (t) {
+    t.adapter.memo = true;
+  });
   var rows = ledgerParse(ctx.adapter.read());
   var d = ledgerDataBlocks(ledgerMerged(ctx.tabs), 36, readSettings_(settingsSheet_(ctx, rows), ctx));
   d.ledgerTabs = ctx.tabs.map(function (t) {
     return { name: t.name, year: ledgerTabYear(t), named: !!t.year };
   });
   // 연도별 탭의 [예상지출] 표 → 그 해 월말 정산의 용돈·저축 차감
-  var wbp = workbook_();
+  var wb = workbook_(); // 탭마다 한 번만 읽고 아래에서 같이 씀
+  var names = tabNames_(ctx);
   d.plans = ctx.tabs.map(function (t) {
-    return { sheet: t.name, year: ledgerTabYear(t), deductions: ledgerPlanDeductions(wbp.grid(t.name)) };
+    return { sheet: t.name, year: ledgerTabYear(t), deductions: ledgerPlanDeductions(wb.grid(t.name)) };
   });
-  var extras = ledgerExtras(workbook_(), tabNames_(ctx));
+  var extras = ledgerExtras(wb, names);
   d.income = extras.income;
   d.transfers = extras.transfers;
   d.assets = extras.assets;
@@ -153,7 +158,7 @@ function loadData_() {
   // 자산기록 탭: 없으면 만들고, 이번 달 총자금을 기록 (바뀌었을 때만 씀)
   try {
     snapshotSheet_();
-    d.snapshots = ledgerSnapshotSync(workbook_(), tabNames_(ctx), extras.assets, Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
+    d.snapshots = ledgerSnapshotSync(wb, names, extras.assets, Utilities.formatDate(new Date(), SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd'));
   } catch (err) {
     d.snapshots = [];
   }
@@ -413,6 +418,7 @@ function adapter_(ss, sh, hdr, year) {
   var tz = ss.getSpreadsheetTimeZone();
   var C = hdr.col;
   var W = 8;
+  var memoVals = null;
   var toDate = function (v) {
     if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
     var m = String(v).match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
@@ -424,11 +430,15 @@ function adapter_(ss, sh, hdr, year) {
     firstRow: function () {
       return hdr.row + 1;
     },
+    memo: false,
     read: function () {
       var first = hdr.row + 1;
-      var n = sh.getLastRow() - hdr.row;
-      if (n <= 0) return [];
-      var vals = sh.getRange(first, C, n, W).getValues();
+      var vals = this.memo ? memoVals : null;
+      if (!vals) {
+        var n = sh.getLastRow() - hdr.row;
+        vals = n > 0 ? sh.getRange(first, C, n, W).getValues() : [];
+        if (this.memo) memoVals = vals;
+      }
       return vals.map(function (row, i) {
         var values = {};
         LEDGER_FIELDS.forEach(function (name) {

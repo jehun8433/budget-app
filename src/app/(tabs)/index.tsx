@@ -72,6 +72,18 @@ export default function Home() {
           <MonthSwitcher />
         </View>
 
+        {L.syncing ? (
+          <Txt v="caption" color={colors.text3} align="center" style={{ marginBottom: 8 }}>
+            지난번 내용이에요 · 시트에서 최신 내용 받는 중…
+          </Txt>
+        ) : !!L.error && !L.loading ? (
+          <Pressy onPress={L.refresh} hitSlop={8} style={{ marginBottom: 8 }}>
+            <Txt v="caption" color={colors.orange} align="center">
+              최신 내용을 못 받았어요 (지난번 내용이에요) · 다시 받기 ↻
+            </Txt>
+          </Pressy>
+        ) : null}
+
         {backend?.kind === 'demo' && (
           <Pressy onPress={() => router.push('/setup')} style={styles.demo} scale={0.98}>
             <Txt v="label" weight="600" color={colors.orange}>

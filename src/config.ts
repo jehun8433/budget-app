@@ -43,3 +43,30 @@ export function takeConnectFromUrl(): string | null {
   } catch {}
   return decodeURIComponent(m[1]);
 }
+
+/* ===== 마지막으로 불러온 가계부 (앱을 열자마자 바로 보여 주고, 뒤에서 새로 받아 바꿈) ===== */
+const DATA_KEY = 'budget-data-v1';
+const DATA_SHAPE = 1; // LedgerData 모양이 바뀌면 올려서 옛 저장본을 버림
+
+export async function loadDataCache<T>(url: string): Promise<T | null> {
+  try {
+    const raw = await AsyncStorage.getItem(DATA_KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw);
+    return c && c.url === url && c.shape === DATA_SHAPE ? (c.data as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveDataCache(url: string, data: unknown): Promise<void> {
+  try {
+    await AsyncStorage.setItem(DATA_KEY, JSON.stringify({ url, shape: DATA_SHAPE, at: Date.now(), data }));
+  } catch {}
+}
+
+export async function clearDataCache(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(DATA_KEY);
+  } catch {}
+}

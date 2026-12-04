@@ -1018,8 +1018,9 @@ function ocrPrompt(h) {
     .join('\n');
   return [
     '한국 영수증(또는 카드 결제 문자·앱 캡처) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
-    '{"store":"가게 이름","date":"YYYY-MM-DD","total":최종 결제금액 숫자,"total_text":"최종 결제금액이 적힌 줄을 영수증 그대로","items":[{"name":"품목","amount":숫자}],"pay_text":"결제수단 관련 글자 그대로(카드사, 카드번호 끝자리, 현금 등)","major":"대분류","minor":"소분류","method":"결제수단"}',
+    '{"store":"가게 이름","date":"YYYY-MM-DD","total":최종 결제금액 숫자,"total_text":"최종 결제금액이 적힌 줄 하나를 영수증 그대로","pay_text":"카드사나 현금 등 결제수단 글자만 짧게","major":"대분류","minor":"소분류","method":"결제수단"}',
     '규칙:',
+    '- 위 칸만 답하세요. 품목 목록·주소·사업자번호 등은 적지 마세요 (빨리 답하는 게 중요).',
     '- total은 할인·포인트를 뺀 실제 결제 금액(받을금액/결제금액/승인금액/합계). 부가세·과세물품가액·공급가액이 아님. 쉼표 없는 정수.',
     '- 날짜에 연도가 없으면 ' + (h.today || '').slice(0, 4) + '년으로. 오늘은 ' + (h.today || '') + '.',
     '- 글자가 안 보이거나 모르면 지어내지 말고 글자는 "", 숫자는 0.',
@@ -1037,16 +1038,12 @@ function ocrSchema(h) {
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['store', 'date', 'total', 'total_text', 'items', 'pay_text', 'major', 'minor', 'method'],
+    required: ['store', 'date', 'total', 'total_text', 'pay_text', 'major', 'minor', 'method'],
     properties: {
       store: str,
       date: str,
       total: { type: 'integer' },
       total_text: str,
-      items: {
-        type: 'array',
-        items: { type: 'object', additionalProperties: false, required: ['name', 'amount'], properties: { name: str, amount: { type: 'integer' } } },
-      },
       pay_text: str,
       major: majors.length ? { type: 'string', enum: majors.concat(['']) } : str,
       minor: str,

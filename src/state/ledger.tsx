@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from '../api';
-import { loadConfig, saveConfig, takeConnectFromUrl, type Config } from '../config';
+import { clearDataCache, loadConfig, loadDataCache, saveConfig, saveDataCache, takeConnectFromUrl, type Config } from '../config';
 import type { BatchOp, LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow, TableKey } from '../types';
 
 interface Ledger {
@@ -10,6 +10,7 @@ interface Ledger {
   backend: Backend | null;
   data: LedgerData | null;
   loading: boolean;
+  syncing: boolean; // 저장해 둔 내용을 보여 주는 중, 시트에서 최신 내용을 받는 중
   error: string;
   blocker: LedgerError | null; // PIN 필요 / 시트 코드 업데이트 필요
   monthIdx: number;
@@ -68,6 +69,13 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const [backend, setBackend] = useState<Backend | null>(null);
   const [data, setData] = useState<LedgerData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  // 쓰기 결과가 먼저 오면, 그보다 먼저 출발한 '불러오기' 결과로 덮어쓰지 않게
+  const gen = useRef(0);
+  const put = useCallback((d: LedgerData) => {
+    gen.current++;
+    setData(d);
+  }, []);
   const [error, setError] = useState('');
   const [blocker, setBlocker] = useState<LedgerError | null>(null);
   // 고른 달은 '몇 번째'가 아니라 연·월로 기억 (새 달·새 연도 탭이 위에 생겨도 그대로)
@@ -95,7 +103,15 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
       if (!c.mode && process.env.EXPO_PUBLIC_SEED === '1') c = { ...c, mode: 'demo', me: c.me || '민준' };
       await saveConfig(c);
       setConfig(c);
-      if (c.mode === 'sheet' && c.url) setBackend(sheetBackend(c.url, c.pin));
+      if (c.mode === 'sheet' && c.url) {
+        // 지난번 내용을 먼저 보여 주고, 최신 내용은 뒤에서 받아 바꿈
+        const saved = c.pin ? await loadDataCache<LedgerData>(c.url) : null;
+        if (saved) {
+          setData(saved);
+          setSyncing(true);
+        }
+        setBackend(sheetBackend(c.url, c.pin));
+      }
       if (c.mode === 'demo') setBackend(demoBackend());
       setReady(true);
     })();
@@ -105,6 +121,8 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     if (e instanceof LedgerError && (isPinError(e) || e.code === 'PIN_NOT_SET' || e.code === 'OUTDATED')) {
       setBlocker(e);
       setData(null);
+      setSyncing(false);
+      if (isPinError(e)) clearDataCache();
     }
   }, []);
 
@@ -112,8 +130,10 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     if (!backend) return;
     setLoading(true);
     setError('');
+    const g = gen.current;
     try {
-      setData(await backend.load());
+      const d = await backend.load();
+      if (g === gen.current) setData(d);
       setBlocker(null);
     } catch (e: any) {
       handleError(e);
@@ -127,11 +147,12 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!backend) return;
     let cancelled = false;
+    const g = gen.current;
     backend
       .load()
       .then((d) => {
         if (cancelled) return;
-        setData(d);
+        if (g === gen.current) setData(d);
         setBlocker(null);
         setError('');
       })
@@ -139,11 +160,21 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         handleError(e);
         setError(e?.message || '시트를 불러오지 못했어요');
+      })
+      .finally(() => {
+        if (!cancelled) setSyncing(false);
       });
     return () => {
       cancelled = true;
     };
   }, [backend, handleError]);
+
+  // 시트에서 받은 내용은 이 휴대폰에 저장 (다음에 열 때 바로 보여 주기용). 저장본은 화면에 이미 있으니 다시 안 씀
+  useEffect(() => {
+    if (!data || syncing || backend?.kind !== 'sheet' || !config.url || !config.pin) return;
+    const t = setTimeout(() => saveDataCache(config.url, data), 300);
+    return () => clearTimeout(t);
+  }, [data, syncing, backend, config.url, config.pin]);
 
   // 앱으로 돌아올 때 새로고침 (상대방이 입력한 내역 반영)
   useEffect(() => {
@@ -157,7 +188,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     async (fn: () => Promise<SaveResponse>, label: string) => {
       try {
         const res = await fn();
-        setData(res.data);
+        put(res.data);
         showToast(describe(res, label));
         return res;
       } catch (e) {
@@ -165,7 +196,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
         throw e;
       }
     },
-    [showToast, handleError],
+    [showToast, handleError, put],
   );
 
   const add = useCallback(
@@ -190,7 +221,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     async (c: SettingsChange) => {
       try {
         const res = await backend!.settings(c);
-        setData(res.data);
+        put(res.data);
         const label = c.kind === 'category' ? (c.minor ? `${c.major} › ${c.minor}` : c.major) : c.name;
         showToast(`'${label}'을(를) ${c.op === 'add' ? '추가했어요' : '목록에서 뺐어요'}`);
       } catch (e: any) {
@@ -199,21 +230,21 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
         throw e;
       }
     },
-    [backend, showToast, handleError],
+    [backend, showToast, handleError, put],
   );
   // 수입·이체·경조사·자금현황 (토스트 문구를 직접 받음)
   const plain = useCallback(
     async (fn: () => Promise<SaveResponse>, msg: string) => {
       try {
         const res = await fn();
-        setData(res.data);
+        put(res.data);
         if (msg) showToast(msg);
       } catch (e) {
         if (isPinError(e)) handleError(e);
         throw e;
       }
     },
-    [showToast, handleError],
+    [showToast, handleError, put],
   );
   const addRecord = useCallback((t: TableKey, rec: Record<string, unknown>, msg: string) => plain(() => backend!.tableAdd(t, rec), msg), [backend, plain]);
   const updateRecord = useCallback(
@@ -264,6 +295,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   }, [config, updateConfig]);
   const disconnect = useCallback(async () => {
     await updateConfig({ ...EMPTY, me: config.me });
+    await clearDataCache();
     setBlocker(null);
     setBackend(null);
     setData(null);
@@ -285,6 +317,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   );
   const forgetPin = useCallback(async () => {
     await updateConfig({ ...config, pin: '' });
+    await clearDataCache();
     setBackend(sheetBackend(config.url, ''));
   }, [config, updateConfig]);
   const setMe = useCallback(async (me: string) => updateConfig({ ...config, me }), [config, updateConfig]);
@@ -307,10 +340,10 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ledger>(
     () => ({
-      ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
+      ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
       connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
     }),
-    [ready, config, backend, data, loading, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
