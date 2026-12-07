@@ -25,6 +25,8 @@ export interface LedgerData {
   managed?: boolean; // 시트의 '앱설정' 탭에서 목록을 관리 중 (시트 코드 v3 이상)
   autoUpdate?: boolean; // 시트 코드가 자동 업데이트(불러오기)판인지
   logicVersion?: number;
+  /** 불러오기 속도 측정 (시트 쪽 단계별 ms + 앱에서 잰 전체) */
+  timing?: { steps: [string, number][]; server: number; total?: number; wait?: number; download?: number; bytes?: number; at?: number };
   sheetName?: string; // 지출 표가 있는 탭 이름
   deductions?: Deduction[]; // 월말 정산 때 사람별로 빼는 용돈·저축
   budgets?: Budget[]; // 월 예산 (앱설정 탭 L~N열)

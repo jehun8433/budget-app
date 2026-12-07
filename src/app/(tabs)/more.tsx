@@ -27,7 +27,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | 'newyear' | null;
+type SheetKind = 'me' | 'guide' | 'forget' | 'disconnect' | 'install' | 'newyear' | null | 'timing';
 
 export default function More() {
   const L = useLedger();
@@ -147,6 +147,16 @@ export default function More() {
           />
           <ListRow title={isSheet ? '다른 시트 연결하기' : '내 구글시트 연결하기'} chevron onPress={() => router.push('/setup')} />
           <ListRow title="새로고침" sub="상대방이 입력한 내역 불러오기" chevron onPress={L.refresh} />
+          {isSheet && !!L.data?.timing?.total && (
+            <ListRow
+              title="불러오기 속도"
+              sub="어디서 시간이 걸리는지 보기"
+              rightText={`${(L.data.timing.total / 1000).toFixed(1)}초`}
+              rightColor={colors.text3}
+              chevron
+              onPress={() => setSheet('timing')}
+            />
+          )}
           <ListRow title="연결 해제" titleColor={colors.red} onPress={() => setSheet('disconnect')} />
         </Group>
 
@@ -197,6 +207,38 @@ export default function More() {
             style={{ flex: 1 }}
           />
         </View>
+      </Sheet>
+
+      <Sheet visible={sheet === 'timing'} onClose={() => setSheet(null)} title="불러오기 속도">
+        {(() => {
+          const t = L.data?.timing;
+          if (!t?.total) return null;
+          const sec = (ms: number) => `${(ms / 1000).toFixed(1)}초`;
+          const lines: [string, number][] = [
+            ['시트 쪽 처리 (전체)', t.server],
+            ...t.steps.map(([k, v]) => ['   · ' + k, v] as [string, number]),
+            ['오가는 시간 (구글 서버 깨우기·코드 불러오기 등)', Math.max(0, (t.wait ?? 0) - t.server)],
+            [`받기 (${Math.round((t.bytes ?? 0) / 1024)}KB)`, t.download ?? 0],
+          ];
+          return (
+            <View style={{ gap: 6 }}>
+              <Txt v="title">{sec(t.total)}</Txt>
+              {lines.map(([k, v]) => (
+                <View key={k} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                  <Txt v="label" color={k.startsWith('   ') ? colors.text3 : colors.text2} style={{ flex: 1 }}>
+                    {k}
+                  </Txt>
+                  <Txt v="label" weight="600">
+                    {sec(v)}
+                  </Txt>
+                </View>
+              ))}
+              <Txt v="caption" color={colors.text3} style={{ marginTop: 10 }}>
+                {`마지막으로 불러온 때: ${t.at ? new Date(t.at).toLocaleTimeString('ko-KR') : '-'}\n이 화면을 캡처해서 보내 주시면 느린 곳을 고칠게요.`}
+              </Txt>
+            </View>
+          );
+        })()}
       </Sheet>
 
       <Sheet visible={sheet === 'disconnect'} onClose={() => setSheet(null)} title="연결을 해제할까요?">

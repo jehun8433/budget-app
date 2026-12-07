@@ -43,6 +43,8 @@ export const isPinError = (e: unknown) =>
 export function sheetBackend(url: string, pin: string): Backend {
   async function post(body: object) {
     let res: Response;
+    const t0 = Date.now();
+    let t1 = t0;
     try {
       res = await fetch(url, {
         method: 'POST',
@@ -55,7 +57,9 @@ export function sheetBackend(url: string, pin: string): Backend {
         "시트에 연결하지 못했어요. Apps Script [배포 관리]에서 액세스 권한이 '모든 사용자'인지 확인해 주세요. (그래도 안 되면 인터넷 연결과 주소를 확인해 주세요)",
       );
     }
+    t1 = Date.now();
     const text = await res.text();
+    const t2 = Date.now();
     let json: any;
     try {
       json = JSON.parse(text);
@@ -68,6 +72,7 @@ export function sheetBackend(url: string, pin: string): Backend {
         throw new LedgerError('OUTDATED', '시트 쪽 코드가 예전 버전이에요. 새 코드로 업데이트해 주세요.');
       throw new LedgerError(json.code || '', json.error || '알 수 없는 오류가 났어요');
     }
+    if (json.data?.timing) Object.assign(json.data.timing, { total: Date.now() - t0, wait: t1 - t0, download: t2 - t1, bytes: text.length, at: Date.now() });
     return json;
   }
   const save = async (body: object): Promise<SaveResponse> => {

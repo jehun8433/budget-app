@@ -16,11 +16,14 @@ function handleGet_(e) {
   });
 }
 
+var REQ_START_ = 0; // 이번 요청 시작 시각 (불러오기 속도 측정용)
+
 function handlePost_(e) {
+  REQ_START_ = Date.now();
   return respond_(function () {
     var body = JSON.parse(e.postData.contents);
     checkPin_(body.pin);
-    if (body.action === 'data') return { data: loadData_() };
+    if (body.action === 'data') return { data: loadData_(null, true) };
     if (String(body.action || '').indexOf('ocr.') === 0) return { result: ocrAction_(body) }; // 시트는 건드리지 않음
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
@@ -137,8 +140,17 @@ function respond_(fn) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function loadData_(ctx) {
+function loadData_(ctx, measure) {
+  // 단계별 시간 (앱의 '더보기 → 불러오기 속도'에 보여 줌)
+  var t0 = Date.now(), last = t0, steps = [];
+  var mark = function (name) {
+    var now = Date.now();
+    steps.push([name, now - last]);
+    last = now;
+  };
+  if (REQ_START_) steps.push(['시작~PIN 확인', t0 - REQ_START_]);
   ctx = ctx || context_();
+  mark('탭 찾기 (' + SpreadsheetApp.getActiveSpreadsheet().getSheets().length + '개 탭)');
   // 불러오기 동안은 같은 탭을 여러 번 읽지 않게 (읽기만 하는 구간이라 안전)
   ctx.tabs.forEach(function (t) {
     t.adapter.memo = true;
@@ -148,13 +160,16 @@ function loadData_(ctx) {
   d.ledgerTabs = ctx.tabs.map(function (t) {
     return { name: t.name, year: ledgerTabYear(t), named: !!t.year };
   });
+  mark('지출 내역 읽기 (' + ctx.tabs.length + '개 탭) + 앱설정');
   // 연도별 탭의 [예상지출] 표 → 그 해 월말 정산의 용돈·저축 차감
   var wb = workbook_(); // 탭마다 한 번만 읽고 아래에서 같이 씀
   var names = tabNames_(ctx);
   d.plans = ctx.tabs.map(function (t) {
     return { sheet: t.name, year: ledgerTabYear(t), deductions: ledgerPlanDeductions(wb.grid(t.name)) };
   });
+  mark('예상지출 표');
   var extras = ledgerExtras(wb, names);
+  mark('수입·자금현황·경조사·상품권');
   d.income = extras.income;
   d.transfers = extras.transfers;
   d.assets = extras.assets;
@@ -167,6 +182,8 @@ function loadData_(ctx) {
   } catch (err) {
     d.snapshots = [];
   }
+  mark('자산기록');
+  if (measure) d.timing = { steps: steps, server: Date.now() - (REQ_START_ || t0) };
   d.logicVersion = LEDGER_LOGIC_VERSION;
   d.autoUpdate = typeof LEDGER_LOADER !== 'undefined';
   d.sheetName = ctx.name;
