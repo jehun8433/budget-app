@@ -173,15 +173,25 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
       mode === 'new'
         ? { action: 'add', entry: { date, major, minor, memo: memo.trim(), amount, payer, method } }
         : { action: 'update', row: row!.row, sheet: row!.sheet, expect: { major: row!.major, minor: row!.minor, memo: row!.memo }, fields: { memo: sheetMemo, amount, date, payer, method } };
-    await L.batch([first, { action: 'asset.adjust', row: deductFor.item.row, col, delta: -amount, name: deductFor.item.name }], `${minor} 기록 · ${deductFor.label} 잔액에서 ${formatWon(amount)} 뺐어요`);
+    const ops: BatchOp[] = [first, { action: 'asset.adjust', row: deductFor.item.row, col, delta: -amount, name: deductFor.item.name }];
+    const msg = `${minor} 기록 · ${deductFor.label} 잔액에서 ${formatWon(amount)} 뺐어요`;
+    if (mode === 'new') {
+      // 새 내역은 기다리지 않고 닫기 (뒤에서 저장, 실패하면 홈에서 다시 시도)
+      L.saveLater({ label: memo.trim() || minor, ops, msg });
+      return close();
+    }
+    await L.batch(ops, msg);
     close();
   };
 
   const saveNow = async (rethrow = false) => {
+    if (mode === 'new') {
+      L.saveLater({ label: memo.trim() || minor, entry: { date, major, minor, memo: memo.trim(), amount, payer, method } });
+      return close();
+    }
     setSaving(true);
     try {
-      if (mode === 'new') await L.add({ date, major, minor, memo: memo.trim(), amount, payer, method });
-      else if (mode === 'fill') await L.update(row!, { memo: sheetMemo, amount, date, payer, method });
+      if (mode === 'fill') await L.update(row!, { memo: sheetMemo, amount, date, payer, method });
       else await L.update(row!, { major, minor, memo: memo.trim(), amount: amount || null, date: amount ? date : '', payer, method });
       close();
     } catch (e: any) {

@@ -35,6 +35,11 @@ interface Ledger {
   setMe: (me: string) => Promise<void>;
   toast: string;
   showToast: (msg: string) => void;
+  /** 저장을 기다리지 않고 화면을 닫음: 뒤에서 시트에 쓰고, 실패하면 홈에 남겨 다시 시도 */
+  outbox: Pending[];
+  saveLater: (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string }) => void;
+  retryPending: (id: number) => void;
+  dropPending: (id: number) => void;
 }
 
 const Ctx = createContext<Ledger | null>(null);
@@ -43,6 +48,15 @@ export function useLedger(): Ledger {
   const v = useContext(Ctx);
   if (!v) throw new Error('LedgerProvider가 필요해요');
   return v;
+}
+
+export interface Pending {
+  id: number;
+  label: string;
+  entry?: NewEntry;
+  ops?: BatchOp[];
+  msg?: string;
+  error?: string; // 있으면 실패, 없으면 저장 중
 }
 
 const EMPTY: Config = { mode: null, url: '', me: '', pin: '' };
@@ -270,6 +284,41 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     },
     [backend, plain],
   );
+  // 뒤에서 저장하기
+  const [outbox, setOutbox] = useState<Pending[]>([]);
+  const nextId = useRef(1);
+  const runPending = useCallback(
+    async (p: Pending) => {
+      setOutbox((o) => o.map((x) => (x.id === p.id ? { ...x, error: undefined } : x)));
+      try {
+        if (p.entry) await add(p.entry);
+        else await batch(p.ops ?? [], p.msg ?? '');
+        setOutbox((o) => o.filter((x) => x.id !== p.id));
+      } catch (e: any) {
+        const msg = e?.message || '저장하지 못했어요';
+        setOutbox((o) => o.map((x) => (x.id === p.id ? { ...x, error: msg } : x)));
+        showToast(`'${p.label}' 저장하지 못했어요 · 홈에서 다시 시도할 수 있어요`);
+      }
+    },
+    [add, batch, showToast],
+  );
+  const saveLater = useCallback(
+    (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string }) => {
+      const p: Pending = { id: nextId.current++, ...job };
+      setOutbox((o) => [...o, p]);
+      runPending(p);
+    },
+    [runPending],
+  );
+  const retryPending = useCallback(
+    (id: number) => {
+      const p = outbox.find((x) => x.id === id);
+      if (p) runPending(p);
+    },
+    [outbox, runPending],
+  );
+  const dropPending = useCallback((id: number) => setOutbox((o) => o.filter((x) => x.id !== id)), []);
+
   const setAsset = useCallback((row: number, col: number, v: number | null, name: string) => plain(() => backend!.assetSet(row, col, v, name), ''), [backend, plain]);
 
   const remove = useCallback(async (r: SheetRow) => void (await run(() => backend!.remove(r.row, expectOf(r), r.sheet), r.minor)), [backend, run]);
@@ -341,9 +390,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Ledger>(
     () => ({
       ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
-      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast,
+      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending,
     }),
-    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast],
+    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

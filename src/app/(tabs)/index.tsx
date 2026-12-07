@@ -84,6 +84,28 @@ export default function Home() {
           </Pressy>
         ) : null}
 
+        {L.outbox.map((p) => (
+          <View key={p.id} style={[styles.pending, !!p.error && styles.pendingFail]}>
+            <Txt v="label" weight="600" color={p.error ? colors.red : colors.text2} style={{ flex: 1 }} numberOfLines={2}>
+              {p.error ? `'${p.label}' 저장 못 했어요 · ${p.error}` : `'${p.label}' 시트에 저장하는 중…`}
+            </Txt>
+            {!!p.error && (
+              <>
+                <Pressy onPress={() => L.retryPending(p.id)} hitSlop={6} style={styles.pendingBtn}>
+                  <Txt v="label" weight="700" color={colors.primary}>
+                    다시
+                  </Txt>
+                </Pressy>
+                <Pressy onPress={() => L.dropPending(p.id)} hitSlop={6} style={styles.pendingBtn}>
+                  <Txt v="label" weight="700" color={colors.text3}>
+                    버리기
+                  </Txt>
+                </Pressy>
+              </>
+            )}
+          </View>
+        ))}
+
         {backend?.kind === 'demo' && (
           <Pressy onPress={() => router.push('/setup')} style={styles.demo} scale={0.98}>
             <Txt v="label" weight="600" color={colors.orange}>
@@ -313,6 +335,9 @@ export default function Home() {
 }
 
 const styles = StyleSheet.create({
+  pending: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bgGray, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 10 },
+  pendingFail: { backgroundColor: colors.redSoft },
+  pendingBtn: { paddingHorizontal: 6, paddingVertical: 4 },
   page: { flex: 1, backgroundColor: colors.bgGray },
   scroll: { padding: 16, paddingBottom: 40, gap: 12, maxWidth: 640, width: '100%', alignSelf: 'center' },
   header: { paddingHorizontal: 4, paddingTop: 6, paddingBottom: 4 },

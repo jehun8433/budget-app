@@ -35,7 +35,12 @@ function handlePost_(e) {
         });
       } else result = runAction_(ctx, body);
       SpreadsheetApp.flush();
-      return { result: result, data: loadData_() };
+      // 탭 구성이 그대로면 방금 찾은 탭·제목 줄 위치를 다시 쓰기 (탭마다 다시 훑지 않게)
+      var rowOnly = ['add', 'update', 'delete', 'table.add', 'table.update', 'table.delete', 'asset.set', 'asset.adjust'];
+      var tabsChanged = (body.action === 'batch' ? body.ops || [] : [body]).some(function (op) {
+        return rowOnly.indexOf(op.action) < 0;
+      });
+      return { result: result, data: loadData_(tabsChanged ? null : ctx) };
     } finally {
       lock.releaseLock();
     }
@@ -132,8 +137,8 @@ function respond_(fn) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function loadData_() {
-  var ctx = context_();
+function loadData_(ctx) {
+  ctx = ctx || context_();
   // 불러오기 동안은 같은 탭을 여러 번 읽지 않게 (읽기만 하는 구간이라 안전)
   ctx.tabs.forEach(function (t) {
     t.adapter.memo = true;
@@ -459,11 +464,26 @@ function adapter_(ss, sh, hdr, year) {
       sh.getRange(from, C, count, W).copyTo(sh.getRange(to, C, count, W), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
     },
     writeRow: function (row, fields) {
-      Object.keys(fields).forEach(function (name) {
+      var clean = function (name) {
         var v = fields[name];
         if (v === null || v === undefined) v = '';
         if (typeof v === 'string' && /^[=+\-@]/.test(v) && name !== '결제자') v = "'" + v;
-        sh.getRange(row, hdr.cols[name]).setValue(v);
+        return v;
+      };
+      var names = Object.keys(fields);
+      // 8칸을 다 쓰고 칸이 나란히 붙어 있으면 한 번에 (칸마다 쓰면 느림)
+      var cols = LEDGER_FIELDS.map(function (n) {
+        return hdr.cols[n];
+      });
+      var together = names.length === LEDGER_FIELDS.length && cols.every(function (c, i) {
+        return c === C + i;
+      });
+      if (together) {
+        sh.getRange(row, C, 1, W).setValues([LEDGER_FIELDS.map(clean)]);
+        return;
+      }
+      names.forEach(function (name) {
+        sh.getRange(row, hdr.cols[name]).setValue(clean(name));
       });
     },
   };
