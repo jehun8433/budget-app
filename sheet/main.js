@@ -371,7 +371,7 @@ function findHeader_(sh) {
   var lastRow = Math.min(10, sh.getLastRow());
   var lastCol = sh.getLastColumn();
   if (lastRow < 1 || lastCol < 8) return null;
-  var vals = sh.getRange(1, 1, lastRow, lastCol).getDisplayValues();
+  var vals = sh.getRange(1, 1, lastRow, lastCol).getValues(); // 제목 글자만 보면 돼서 표시값보다 빠른 원래 값으로
   for (var r = 0; r < vals.length; r++) {
     for (var c = 0; c + 8 <= vals[r].length; c++) {
       if (String(vals[r][c]).trim() !== '월') continue;
@@ -386,20 +386,47 @@ function findHeader_(sh) {
   return null;
 }
 
+var HDR_CACHE_ = 'ledger_hdr_v1';
+
+/** 기억해 둔 제목 줄이 아직 그 자리에 있는지 (8칸만 읽음) */
+function headerStillThere_(sh, hdr) {
+  var row = sh.getRange(hdr.row, hdr.col, 1, 8).getValues()[0];
+  return LEDGER_FIELDS.every(function (name) {
+    return String(row[hdr.cols[name] - hdr.col]).trim() === name;
+  });
+}
+
 function context_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var name = sheetName_();
   if (name && !ss.getSheetByName(name)) throw new Error("스크립트 속성 SHEET_NAME에 적힌 '" + name + "' 탭이 없어요");
   var sheets = name ? [ss.getSheetByName(name)] : ss.getSheets();
+  // 탭마다 제목 줄을 찾는 게 느려서(탭 10개면 4초+), 찾은 위치를 6시간 기억.
+  // 탭 이름·순서가 같으면 기억한 지출 탭의 제목 줄 8칸만 확인하고, 다르면 처음부터 다시 찾음
+  var cache = CacheService.getScriptCache();
+  var sig = sheets
+    .map(function (sh) {
+      return sh ? sh.getName() : '';
+    })
+    .join('\u0001');
+  var known = null;
+  try {
+    known = JSON.parse(cache.get(HDR_CACHE_) || 'null');
+  } catch (err) {}
+  if (!known || known.sig !== sig) known = null;
+  var found = {};
   var tabs = [];
   sheets.forEach(function (sh) {
     if (!sh) return;
-    var hdr = findHeader_(sh);
+    var hdr = known ? known.hdr[sh.getName()] || null : findHeader_(sh);
+    if (known && hdr && !headerStillThere_(sh, hdr)) hdr = findHeader_(sh);
+    found[sh.getName()] = hdr;
     if (!hdr) return;
     var m = sh.getName().match(/(20\d{2})/);
     var year = m ? Number(m[1]) : null;
     tabs.push({ name: sh.getName(), year: year, sheet: sh, hdr: hdr, adapter: adapter_(ss, sh, hdr, year) });
   });
+  if (!known || JSON.stringify(known.hdr) !== JSON.stringify(found)) cache.put(HDR_CACHE_, JSON.stringify({ sig: sig, hdr: found }), 21600);
   if (!tabs.length) throw new Error("시트에서 '월 | 대분류 | 소분류 | 내용 | 금액 | 결제일자 | 결제자 | 결제수단' 제목 줄을 찾지 못했어요");
   tabs = ledgerSortTabs(tabs);
   var main = tabs[0];

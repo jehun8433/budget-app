@@ -614,6 +614,27 @@ test('카드 결제 알림: 결제자 이름, 해 바뀐 날짜, 지점명, 누�
   assert.equal(core.ocrMerge([v('a', '2026-12-04', '홍길동')], h).payer, '');
 });
 
+test('탭 제목 줄 위치 기억: 다시 훑지 않되, 제목 줄이 옮겨지거나 탭이 바뀌면 다시 찾기', () => {
+  const sh = makeSheet();
+  const env = loadScript([sh], { PIN: '1234' });
+  const load = () => env.post({ action: 'data', pin: '1234' });
+  load();
+  load(); // 앱설정·자산기록 탭이 생긴 뒤 기억
+  const before = load().data.months[0].rows.length;
+  // 제목 줄과 내역을 한 줄 아래로 옮김
+  sh.insertRowBefore ? sh.insertRowBefore(1) : null;
+  const grid = [];
+  for (let r = 1; r <= 12; r++) {
+    grid.push([]);
+    for (let c = K; c < K + 8; c++) grid[r - 1].push(sh.get(r, c));
+  }
+  grid.forEach((row, i) => row.forEach((v, j) => sh.set(i + 2, K + j, v)));
+  for (let c = K; c < K + 8; c++) sh.set(1, c, '');
+  const r = load();
+  assert.ok(r.ok, r.error);
+  assert.equal(r.data.months[0].rows.length, before, '옮긴 제목 줄도 찾음');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));
