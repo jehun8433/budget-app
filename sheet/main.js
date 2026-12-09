@@ -375,21 +375,29 @@ function itemsForRow_(ctx, body) {
   var tab = ledgerTabByName(ctx.tabs, body.sheet);
   var key = itemsEntryKey(body.entry || {});
   var id = rowTagFind_(tab.sheet, body.row);
-  var all = itemsAll_();
-  var mine = id
-    ? all.filter(function (it) {
-        return it.link === id;
-      })
-    : [];
-  if (mine.length && !itemsKeyClose(mine[0].entry, key)) mine = []; // 꼬리표가 다른 지출로 밀려난 경우
-  if (!mine.length)
-    mine = all.filter(function (it) {
-      return it.entry && it.entry === key;
-    });
-  return { items: mine, tagged: !!id };
+  return { items: itemsPick(itemsAll_(), id, key), tagged: !!id };
+}
+
+/** 품목기록 전체 + 지출 줄 꼬리표 위치를 한 번에 (읽기만 → 잠금 없이). 앱이 받아 두고 상세 화면에서 바로 보여 줌 */
+function itemsIndex_() {
+  var ctx = context_();
+  var tags = [];
+  try {
+    SpreadsheetApp.getActiveSpreadsheet()
+      .createDeveloperMetadataFinder()
+      .withKey(ITEM_TAG)
+      .find()
+      .forEach(function (md) {
+        var loc = md.getLocation().getRow();
+        if (loc) tags.push({ sheet: loc.getSheet().getName(), row: loc.getRow(), id: md.getValue() });
+      });
+  } catch (err) {}
+  return { items: itemsAll_(), tags: tags, main: ctx.tabs[0] ? ctx.tabs[0].name : '' };
 }
 
 function itemsAction_(body) {
+  if (body.action === 'items.index') return itemsIndex_();
+  if (body.action === 'items.forRow') return itemsForRow_(context_(), body); // 읽기만 → 저장 중이어도 기다리지 않음
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {

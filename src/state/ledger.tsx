@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type ItemsRead, type SaveResponse } from '../api';
+import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type ItemsIndex, type ItemsRead, type SaveResponse } from '../api';
 import { clearDataCache, loadConfig, loadDataCache, saveConfig, saveDataCache, takeConnectFromUrl, type Config } from '../config';
 import type { BatchOp, LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow, TableKey } from '../types';
 
@@ -39,6 +39,8 @@ interface Ledger {
   outbox: Pending[];
   saveLater: (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string; ask?: ItemsAsk }) => void;
   /** 저장 뒤 '품목도 기록할까요?' (영수증 사진이 있으면 그 사진으로) */
+  itemsIdx: ItemsIndex | null;
+  reloadItems: () => void;
   itemsAsk: (ItemsAsk & { label: string }) | null;
   setItemsAsk: (v: (ItemsAsk & { label: string }) | null) => void;
   retryPending: (id: number) => void;
@@ -297,6 +299,26 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   // 뒤에서 저장하기
   const [outbox, setOutbox] = useState<Pending[]>([]);
   const [itemsAsk, setItemsAsk] = useState<(ItemsAsk & { label: string }) | null>(null);
+  // 품목기록은 홈이 뜬 뒤 뒤에서 한 번 받아 둠 → 상세 화면을 열면 기다리지 않고 바로 보임
+  const [itemsIdx, setItemsIdx] = useState<ItemsIndex | null>(null);
+  const reloadItems = useCallback(() => {
+    backend
+      ?.itemsIndex()
+      .then(setItemsIdx)
+      .catch(() => {}); // 못 받으면 상세 화면이 그 지출 것만 따로 불러옴
+  }, [backend]);
+  // 가계부를 새로 받을 때마다(저장 후 포함) 같이 새로 받음 → 줄이 밀려도 꼬리표 위치가 맞음
+  useEffect(() => {
+    if (!data) return;
+    const t = setTimeout(reloadItems, 1500); // 첫 화면 불러오기와 겹치지 않게 조금 뒤에
+    return () => clearTimeout(t);
+  }, [data, reloadItems]);
+  const [idxOwner, setIdxOwner] = useState(backend);
+  if (idxOwner !== backend) {
+    // 연결이 바뀌면(끊기·다른 시트·체험) 받아 둔 품목은 버림
+    setIdxOwner(backend);
+    setItemsIdx(null);
+  }
   const nextId = useRef(1);
   const runPending = useCallback(
     async (p: Pending) => {
@@ -405,9 +427,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Ledger>(
     () => ({
       ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
-      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk, setItemsAsk,
+      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk, setItemsAsk, itemsIdx, reloadItems,
     }),
-    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk],
+    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk, itemsIdx, reloadItems],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

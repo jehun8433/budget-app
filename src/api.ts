@@ -8,6 +8,8 @@ export interface SaveResponse {
   data: LedgerData;
 }
 
+/** 품목기록 전체 + 지출 줄 꼬리표 위치 (앱이 받아 두고 상세 화면에서 바로 보여 줌) */
+export type ItemsIndex = { items: ItemRecord[]; tags: { sheet: string; row: number; id: string }[]; main: string };
 export type ItemsRead = { items: ItemDraft[]; results: { model: string; ok: boolean; error?: string; ms?: number; provider?: string }[] };
 
 export interface Backend {
@@ -30,6 +32,7 @@ export interface Backend {
   itemsAdd(rows: ItemRow[]): Promise<{ added: number }>; // 앱 전용 '품목기록' 탭에 덧붙이기
   ocrItems(image: string): Promise<ItemsRead>;
   itemsForRow(ref: ItemsRef): Promise<{ items: ItemRecord[] }>;
+  itemsIndex(): Promise<ItemsIndex>;
   itemsAttach(ref: ItemsRef, rows: Partial<ItemRow>[]): Promise<{ items: ItemRecord[] }>;
   itemsUpdate(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }, fields: ItemDraft): Promise<{ items: ItemRecord[] }>;
   itemsDelete(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }): Promise<{ items: ItemRecord[] }>;
@@ -108,6 +111,7 @@ export function sheetBackend(url: string, pin: string): Backend {
     itemsAdd: async (rows) => (await post({ action: 'items.add', rows })).result,
     ocrItems: async (image) => (await post({ action: 'ocr.items', image })).result,
     itemsForRow: async (ref) => (await post({ action: 'items.forRow', ...ref })).result,
+    itemsIndex: async () => (await post({ action: 'items.index' })).result,
     itemsAttach: async (ref, rows) => (await post({ action: 'items.attach', ...ref, rows })).result,
     itemsUpdate: async (ref, r, expect, fields) => (await post({ action: 'items.update', ...ref, r, expect, fields })).result,
     itemsDelete: async (ref, r, expect) => (await post({ action: 'items.delete', ...ref, r, expect })).result,
@@ -279,6 +283,7 @@ export function demoBackend(): Backend {
       };
     },
     itemsForRow: async (ref) => ({ items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) }),
+    itemsIndex: async () => ({ items: [...demoItems], tags: [], main: '' }),
     itemsAttach: async (ref, rows) => {
       const entry = core.itemsEntryKey(ref.entry);
       rows.forEach((x) => demoItems.push({ ...(x as ItemRecord), r: demoItemNo++, pack: 1, promo: '', link: 'demo', entry }));

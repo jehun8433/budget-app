@@ -26,7 +26,6 @@ type Source = '영수증' | '내용' | '직접';
 /** 상세 내역 아래 '🧺 품목': 이 지출에 딸린 산 물건 (품목기록 탭) */
 export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoStart?: boolean }) {
   const L = useLedger();
-  const [items, setItems] = useState<ItemRecord[] | null>(null);
   const [error, setError] = useState('');
   const [choose, setChoose] = useState(false);
   const [draft, setDraft] = useState<ItemDraft[] | null>(null);
@@ -41,17 +40,30 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
   const ref = itemsRef(row);
   const refKey = JSON.stringify(ref);
 
+  // 받아 둔 품목기록에서 바로 고르기 (시트에 다시 묻지 않음). 아직 못 받았으면 이 지출 것만 따로 불러오기
+  const idx = L.itemsIdx;
+  const fromIdx = idx
+    ? core.itemsPick(idx.items, idx.tags.find((t) => t.sheet === (ref.sheet || idx.main) && t.row === ref.row)?.id ?? '', core.itemsEntryKey(ref.entry))
+    : null;
+  const [fetched, setFetched] = useState<ItemRecord[] | null>(null);
+  const [mine, setMine] = useState<ItemRecord[] | null>(null); // 방금 기록·수정한 결과 (받아 둔 목록이 새로 올 때까지)
+  const items = mine ?? fromIdx ?? fetched;
+  const needFetch = !idx;
   useEffect(() => {
-    if (!L.backend) return;
+    if (!L.backend || !needFetch) return;
     let live = true;
     L.backend
       .itemsForRow(JSON.parse(refKey))
-      .then((r) => live && setItems(r.items))
-      .catch((e) => live && (setItems([]), setError(errText(e, '품목을 불러오지 못했어요'))));
+      .then((r) => live && setFetched(r.items))
+      .catch((e) => live && (setFetched([]), setError(errText(e, '품목을 불러오지 못했어요'))));
     return () => {
       live = false;
     };
-  }, [L.backend, refKey]);
+  }, [L.backend, refKey, needFetch]);
+  const setItems = (list: ItemRecord[]) => {
+    setMine(list);
+    L.reloadItems();
+  };
 
   const readPhoto = async (image: string, pre?: Promise<ItemsRead>) => {
     if (!L.backend) return;

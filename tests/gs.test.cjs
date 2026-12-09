@@ -734,6 +734,11 @@ test('품목 기록: 지출 줄에 안 보이는 꼬리표 → 줄이 밀리거�
   r = p({ action: 'items.forRow', ...ref(chicken) });
   assert.equal(r.result.items.length, 2);
   assert.ok(r.result.tagged);
+  // 앱이 한 번에 받아 두는 목록: 품목 전체 + 꼬리표 위치
+  r = p({ action: 'items.index' }).result;
+  assert.equal(r.items.length, 2);
+  assert.deepEqual(r.tags, [{ sheet: sh.name, row: chicken.row, id: sh.meta[0].value }]);
+  assert.equal(r.main, sh.name);
 
   // 시트에서 내용을 바꿔도(날짜·금액은 그대로) 꼬리표로 찾음
   sh.set(chicken.row, K + 3, '자담치킨 반반');

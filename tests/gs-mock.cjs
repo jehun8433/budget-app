@@ -19,7 +19,7 @@ class Sheet {
     return {
       getKey: () => m.key,
       getValue: () => m.value,
-      getLocation: () => ({ getRow: () => ({ getRow: () => m.row }) }),
+      getLocation: () => ({ getRow: () => ({ getRow: () => m.row, getSheet: () => this }) }),
       moveToRow: (range) => { m.row = range.r; },
       remove: () => { list.splice(list.indexOf(m), 1); },
     };
@@ -137,6 +137,7 @@ function loadScript(sheets, props = {}, net = { up: true }) {
     setActiveSheet: (sh) => { ss.active = sh; },
     moveActiveSheet: (pos) => { const i = ss.sheets.indexOf(ss.active); ss.sheets.splice(i, 1); ss.sheets.splice(pos - 1, 0, ss.active); },
     getSpreadsheetTimeZone: () => 'Asia/Seoul',
+    createDeveloperMetadataFinder: () => ({ withKey: (k) => ({ find: () => ss.sheets.flatMap((s) => s.createDeveloperMetadataFinder().withKey(k).find()) }) }),
   };
   const ctx = {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {}, Dimension: { ROWS: 'ROWS' }, CopyPasteType: { PASTE_FORMAT: 'FORMAT' } },

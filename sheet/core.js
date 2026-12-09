@@ -1444,6 +1444,20 @@ function itemsEntryKey(e) {
   return [e.date || '', e.amount === null || e.amount === undefined ? '' : Number(e.amount), String(e.memo || '').trim()].join('|');
 }
 /** 꼬리표로 찾은 품목이 이 지출 것이 맞는지: 날짜·금액·내용 중 둘 이상 같아야 */
+/** 한 지출의 품목 고르기: 꼬리표로 → 꼬리표가 다른 지출로 밀려났거나 없으면 '날짜|금액|내용'으로 (앱·시트 스크립트 같이 씀) */
+function itemsPick(all, id, key) {
+  var mine = id
+    ? all.filter(function (it) {
+        return it.link === id;
+      })
+    : [];
+  if (mine.length && !itemsKeyClose(mine[0].entry, key)) mine = [];
+  if (!mine.length)
+    mine = all.filter(function (it) {
+      return it.entry && it.entry === key;
+    });
+  return mine;
+}
 function itemsKeyClose(a, b) {
   var x = String(a || '').split('|'), y = String(b || '').split('|');
   if (x.length < 3 || y.length < 3) return false;
@@ -1498,5 +1512,6 @@ if (typeof module !== 'undefined' && module.exports) {
     memoToItems: memoToItems,
     itemsEntryKey: itemsEntryKey,
     itemsKeyClose: itemsKeyClose,
+    itemsPick: itemsPick,
   };
 }
