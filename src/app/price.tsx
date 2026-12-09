@@ -23,6 +23,8 @@ const CARDS_KEY = 'price-cards-v1';
 const noOutline = Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {};
 const won = (n: number | null | undefined) => (n === null || n === undefined ? '-' : Math.round(n).toLocaleString('ko-KR') + '원');
 const dec = (n: number) => n.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+const SEED_KINDS = core.kindSeed();
+const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 
 /** 2600 ml → 2.6L, 500 g → 500g, 개는 n개 */
 function vol(n: number, unit: string) {
@@ -292,6 +294,8 @@ export default function PriceScreen() {
                 </View>
               )}
 
+              <History v={v} />
+
               {v.check && (
                 <Txt v="caption" color={colors.orange}>
                   🟠 숫자가 확실하지 않아요 · 가격표와 맞는지 봐 주세요 (눌러서 고치기)
@@ -365,6 +369,66 @@ const num = (s: string) => {
 };
 
 /** 고치기·직접 입력: 숫자는 숫자 키패드, 단위와 행사는 눌러서 고르기 (키보드 없이) */
+/** 같은 종류를 우리 집이 실제로 산 기록과 비교 (품목기록 탭, 최근 1년) */
+function History({ v }: { v: PriceTagValue }) {
+  const L = useLedger();
+  if (!v.kind) return null;
+  const list = L.itemsIdx?.kinds?.length ? L.itemsIdx.kinds : SEED_KINDS;
+  const k = core.kindResolve(v.kind, list);
+  const unit = k?.unit ?? v.kindUnit ?? '';
+  const name = k?.name ?? v.kind;
+  const items = L.itemsIdx?.items;
+  const st = items && unit ? core.kindStats(items, name, unit, toDateString(new Date())) : null;
+  const per = unit ? core.tagPer(v, unit) : null;
+  const j = core.kindJudge(per, st);
+  const label = core.kindPerLabel(unit || '개');
+  return (
+    <View style={styles.history}>
+      <Txt v="caption" weight="700" color={colors.text2}>
+        🧺 {name}
+        {st ? ` · 우리 집 기록 (최근 1년, ${st.n}번)` : ''}
+      </Txt>
+      {!items ? (
+        <Txt v="caption" color={colors.text3}>
+          우리 집 기록을 불러오는 중…
+        </Txt>
+      ) : !st ? (
+        <Txt v="caption" color={colors.text3}>
+          아직 산 기록이 없어요 · 지출에 품목을 기록하면 여기서 비교돼요
+        </Txt>
+      ) : (
+        <>
+          <Txt v="caption" color={colors.text2}>
+            가장 쌌을 때 <Txt v="caption" weight="700">{dec(Math.round(st.min.per))}원</Txt> ({label}) · {st.min.item.baseName || st.min.item.name} · {md(st.min.item.date)}
+            {st.min.item.store ? ` ${st.min.item.store}` : ''}
+          </Txt>
+          <Txt v="caption" color={colors.text2}>
+            보통 <Txt v="caption" weight="700">{dec(Math.round(st.median))}원</Txt>
+            {st.good !== null ? ` · 기준가 ${dec(Math.round(st.good))}원` : ' · 3번 이상 사면 기준가가 생겨요'}
+          </Txt>
+          {per === null ? (
+            <Txt v="caption" color={colors.text3}>
+              단위가 달라서 비교하지 못했어요 · 카드를 눌러 용량을 확인해 주세요
+            </Txt>
+          ) : j?.good ? (
+            <Txt v="label" weight="700" color={colors.green}>
+              ✅ 살 만해요 · {label} {dec(Math.round(per * 10) / 10)}원{j.cheapest ? ' (우리 집 기록 중 가장 쌈)' : ''}
+            </Txt>
+          ) : j && j.pct > 0 ? (
+            <Txt v="label" weight="700" color={colors.orange}>
+              🟠 보통보다 {j.pct}% 비싸요 · {label} {dec(Math.round(per * 10) / 10)}원
+            </Txt>
+          ) : j ? (
+            <Txt v="label" weight="700" color={colors.text}>
+              {j.pct < 0 ? `보통보다 ${-j.pct}% 싸요` : '보통 가격이에요'} · {label} {dec(Math.round(per * 10) / 10)}원
+            </Txt>
+          ) : null}
+        </>
+      )}
+    </View>
+  );
+}
+
 function EditBody({ card, onSave, onRemove, onClose }: { card: Card; onSave: (v: PriceTagValue) => void; onRemove: () => void; onClose: () => void }) {
   const v0 = card.v;
   const [name, setName] = useState(v0.baseName || v0.name);
@@ -374,6 +438,7 @@ function EditBody({ card, onSave, onRemove, onClose }: { card: Card; onSave: (v:
   const [size, setSize] = useState(v0.unit !== '개' && v0.size ? String(v0.size) : '');
   const [pack, setPack] = useState(String(v0.pack || 1));
   const [promo, setPromo] = useState(v0.promo || '없음');
+  const [kind, setKind] = useState(v0.kind ?? '');
   const [error, setError] = useState('');
 
   const save = () => {
@@ -391,6 +456,7 @@ function EditBody({ card, onSave, onRemove, onClose }: { card: Card; onSave: (v:
       size: unit === '개' ? 1 : s ? Math.round(s) : null,
       pack: Math.max(1, Math.round(num(pack) || 1)),
       promo: promo === '없음' ? '' : promo,
+      kind: kind.trim(),
       check: false,
     });
   };
@@ -427,6 +493,7 @@ function EditBody({ card, onSave, onRemove, onClose }: { card: Card; onSave: (v:
     <View style={{ gap: 12, flexShrink: 1 }}>
       <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} contentContainerStyle={{ gap: 14, paddingBottom: 4 }} keyboardShouldPersistTaps="handled">
         {field('이름', name, setName, { placeholder: '예: 다우니 섬유유연제' })}
+        {field('종류 (우리 집 기록과 비교하는 기준)', kind, setKind, { placeholder: '예: 세탁세제(액체)' })}
         <View style={{ flexDirection: 'row', gap: 10 }}>
           <View style={{ flex: 1 }}>{field('판매가', price, setPrice, { numeric: true, suffix: '원' })}</View>
           <View style={{ flex: 1 }}>{field('할인가 (선택)', promoPrice, setPromoPrice, { numeric: true, suffix: '원' })}</View>
@@ -470,6 +537,7 @@ function EditBody({ card, onSave, onRemove, onClose }: { card: Card; onSave: (v:
 }
 
 const styles = StyleSheet.create({
+  history: { gap: 3, paddingTop: 10, marginTop: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
   storeBox: { minHeight: 52, backgroundColor: colors.bg, borderRadius: radius.md, paddingHorizontal: 14, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 },
   storeInput: { flex: 1, fontFamily: font, fontSize: 16, color: colors.text, paddingVertical: 4 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 48 },

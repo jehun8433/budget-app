@@ -18,7 +18,8 @@ export function itemsRef(r: SheetRow): ItemsRef {
 
 /** 2600 ml → 2.6L */
 export function sizeLabel(size: number | null, unit: string): string {
-  if (!size || unit === '개') return '';
+  if (!size) return '';
+  if (unit === '개') return size > 1 ? `${size}개입` : '';
   const big = size >= 1000;
   const n = big ? size / 1000 : size;
   return `${n.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}${big ? (unit === 'ml' ? 'L' : 'kg') : unit}`;

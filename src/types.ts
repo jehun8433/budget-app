@@ -254,6 +254,9 @@ export interface PriceTagValue {
   promo: string; // '1+1', '2+1' 또는 ''
   store: string;
   check?: boolean; // 무료 AI 둘이 읽은 숫자가 달랐음 → 확인 필요
+  kind?: string; // 품목 종류 (비교 기준)
+  kindNew?: boolean;
+  kindUnit?: string;
 }
 export interface PriceTagUnit {
   pay: number;
@@ -288,6 +291,9 @@ export interface ItemRow {
   source: '가격표' | '영수증' | '내용' | '직접';
   who: string;
   link: string;
+  kind?: string;
+  kindNew?: boolean;
+  kindUnit?: string;
 }
 
 /** 품목 기록: 지출 하나에 딸린 산 물건 */
@@ -295,10 +301,20 @@ export interface ItemDraft {
   name: string;
   baseName: string;
   brand: string;
-  size: number | null; // 한 개 용량 (ml·g), 개수만이면 null
+  size: number | null; // 한 개 용량 (ml·g) / 개수 단위면 한 포장에 든 개수 (30롤 → 30), 없으면 null
   unit: 'ml' | 'g' | '개';
   qty: number;
   amount: number | null;
+  kind?: string; // 품목 종류 (품목종류 탭 이름)
+  kindNew?: boolean; // 목록에 없던 새 종류
+  kindUnit?: string; // 새 종류의 비교 단위
+}
+/** 품목종류 탭 한 줄 */
+export interface Kind {
+  group: string;
+  name: string;
+  unit: string; // '100ml' | '100g' | '개' | '롤' | '매' | '구' | 'm' | '송이'
+  alias: string[];
 }
 export interface ItemRecord extends ItemDraft {
   r: number; // 품목기록 탭의 줄

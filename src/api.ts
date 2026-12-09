@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
 import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
-import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, ItemDraft, ItemRecord, ItemRow, ItemsRef, PriceTagResponse, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
+import type { Kind, BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, ItemDraft, ItemRecord, ItemRow, ItemsRef, PriceTagResponse, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -9,7 +9,8 @@ export interface SaveResponse {
 }
 
 /** 품목기록 전체 + 지출 줄 꼬리표 위치 (앱이 받아 두고 상세 화면에서 바로 보여 줌) */
-export type ItemsIndex = { items: ItemRecord[]; tags: { sheet: string; row: number; id: string }[]; main: string };
+export type ItemsIndex = { items: ItemRecord[]; tags: { sheet: string; row: number; id: string }[]; main: string; kinds: Kind[]; unkinded?: number };
+export type KindPick = { kind: string; kindNew: boolean; kindUnit: string };
 export type ItemsRead = { items: ItemDraft[]; results: { model: string; ok: boolean; error?: string; ms?: number; provider?: string }[] };
 
 export interface Backend {
@@ -33,6 +34,8 @@ export interface Backend {
   ocrItems(image: string): Promise<ItemsRead>;
   itemsForRow(ref: ItemsRef): Promise<{ items: ItemRecord[] }>;
   itemsIndex(): Promise<ItemsIndex>;
+  itemsClassify(names: string[]): Promise<{ kinds: KindPick[] }>;
+  itemsBackfill(): Promise<{ filled: number; left: number }>;
   itemsAttach(ref: ItemsRef, rows: Partial<ItemRow>[]): Promise<{ items: ItemRecord[] }>;
   itemsUpdate(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }, fields: ItemDraft): Promise<{ items: ItemRecord[] }>;
   itemsDelete(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }): Promise<{ items: ItemRecord[] }>;
@@ -112,6 +115,8 @@ export function sheetBackend(url: string, pin: string): Backend {
     ocrItems: async (image) => (await post({ action: 'ocr.items', image })).result,
     itemsForRow: async (ref) => (await post({ action: 'items.forRow', ...ref })).result,
     itemsIndex: async () => (await post({ action: 'items.index' })).result,
+    itemsClassify: async (names) => (await post({ action: 'items.classify', names })).result,
+    itemsBackfill: async () => (await post({ action: 'items.backfill' })).result,
     itemsAttach: async (ref, rows) => (await post({ action: 'items.attach', ...ref, rows })).result,
     itemsUpdate: async (ref, r, expect, fields) => (await post({ action: 'items.update', ...ref, r, expect, fields })).result,
     itemsDelete: async (ref, r, expect) => (await post({ action: 'items.delete', ...ref, r, expect })).result,
@@ -250,7 +255,17 @@ export function demoBackend(): Backend {
     return { results, merged: core.ocrMerge(results, hints), engine: 'claude' as const };
   };
   let demoTag = 0;
-  const demoItems: ItemRecord[] = [];
+  const demoKinds = core.kindSeed();
+  // 체험: 세탁세제를 몇 번 산 기록 (가격표 비교에서 '우리 집 기록'이 보이게)
+  const demoBuy = (r: number, date: string, store: string, name: string, size: number, amount: number): ItemRecord => ({
+    r, date, store, name, baseName: name, brand: name.split(' ')[0], size, unit: 'ml', qty: 1, amount, pack: 1, promo: '', source: '영수증', who: '서연', link: '', entry: '', kind: '세탁세제(액체)',
+  });
+  const demoItems: ItemRecord[] = [
+    demoBuy(-1, '2026-11-14', '이마트', '리큐 세탁세제 2L', 2000, 8100),
+    demoBuy(-2, '2026-09-20', '홈플러스', '퍼실 딥클린 2.2L', 2200, 12900),
+    demoBuy(-3, '2026-07-02', '쿠팡', '다우니 세탁세제 3L', 3000, 16500),
+    demoBuy(-4, '2026-04-11', '이마트', '리큐 세탁세제 2L', 2000, 9900),
+  ];
   let demoItemNo = 2;
   const demoStatus = { hasKey: true, claude: true, openrouter: true, models: ['claude-haiku-5-5 (체험)', 'google/gemma (체험)'], usedToday: 0, dailyLimit: 30 };
   return {
@@ -260,11 +275,12 @@ export function demoBackend(): Backend {
     ocrReceipt: (_image, hints) => demoOcr(hints),
     ocrPriceTag: async () => {
       await new Promise((r) => setTimeout(r, 1200));
-      // 체험: 찍을 때마다 다른 섬유유연제가 나오게
+      // 체험: 찍을 때마다 다른 세탁세제가 나오게 (우리 집 기록과 비교되게)
+      const k = { kind: '세탁세제(액체)', kindNew: false, kindUnit: '100ml' };
       const pool = [
-        { name: '다우니 섬유유연제 2.6L', baseName: '다우니 섬유유연제', brand: '다우니', size: 2600, unit: 'ml' as const, pack: 1, price: 12900, promoPrice: null, promo: '2+1', store: '' },
-        { name: '피죤 섬유유연제 3.1L', baseName: '피죤 섬유유연제', brand: '피죤', size: 3100, unit: 'ml' as const, pack: 1, price: 9900, promoPrice: 8900, promo: '', store: '' },
-        { name: '샤프란 섬유유연제 1.8L×2', baseName: '샤프란 섬유유연제', brand: '샤프란', size: 1800, unit: 'ml' as const, pack: 2, price: 13800, promoPrice: null, promo: '1+1', store: '' },
+        { name: '퍼실 파워젤 딥클린 2.2L×2', baseName: '퍼실 파워젤', brand: '퍼실', size: 2200, unit: 'ml' as const, pack: 2, price: 31900, promoPrice: null, promo: '', store: '', ...k },
+        { name: '리큐 호소딥클린 2L', baseName: '리큐 세탁세제', brand: '리큐', size: 2000, unit: 'ml' as const, pack: 1, price: 8900, promoPrice: 7900, promo: '', store: '', ...k },
+        { name: '다우니 세탁세제 3L', baseName: '다우니 세탁세제', brand: '다우니', size: 3000, unit: 'ml' as const, pack: 1, price: 17900, promoPrice: null, promo: '1+1', store: '', ...k },
       ];
       const v = { ...pool[demoTag++ % pool.length], check: false };
       return { merged: v, unit: core.tagUnit(v), results: [{ model: 'claude-haiku-5-5 (체험)', ok: true, ms: 1200, provider: 'claude' as const }], engine: 'claude' as const };
@@ -283,7 +299,15 @@ export function demoBackend(): Backend {
       };
     },
     itemsForRow: async (ref) => ({ items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) }),
-    itemsIndex: async () => ({ items: [...demoItems], tags: [], main: '' }),
+    itemsIndex: async () => ({ items: [...demoItems], tags: [], main: '', kinds: demoKinds }),
+    // 체험: 목록에서만 찾음 (AI 없이)
+    itemsClassify: async (names) => ({
+      kinds: names.map((n) => {
+        const k = core.kindGuess(n, demoKinds);
+        return k ? { kind: k.name, kindNew: false, kindUnit: k.unit } : { kind: '', kindNew: false, kindUnit: '' };
+      }),
+    }),
+    itemsBackfill: async () => ({ filled: 0, left: 0 }),
     itemsAttach: async (ref, rows) => {
       const entry = core.itemsEntryKey(ref.entry);
       rows.forEach((x) => demoItems.push({ ...(x as ItemRecord), r: demoItemNo++, pack: 1, promo: '', link: 'demo', entry }));

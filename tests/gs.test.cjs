@@ -685,7 +685,7 @@ test('품목 기록: 지출 줄에 안 보이는 꼬리표 → 줄이 밀리거�
     core.memoToItems('로션150ml(20.4)+공청필터1개(15.3)', 35700).map((i) => [i.name, i.size, i.unit, i.qty, i.amount]),
     [['로션', 150, 'ml', 1, 20400], ['공청필터', null, '개', 1, 15300]],
   );
-  assert.deepEqual(core.memoToItems('우유1L×2+계란30구(8.9)', 14000).map((i) => [i.name, i.size, i.qty, i.amount]), [['우유', 1000, 2, 5100], ['계란30구', null, 1, 8900]], '빠진 금액은 나머지로');
+  assert.deepEqual(core.memoToItems('우유1L×2+계란30구(8.9)', 14000).map((i) => [i.name, i.size, i.qty, i.amount]), [['우유', 1000, 2, 5100], ['계란30구', 30, 1, 8900]], '빠진 금액은 나머지로');
   assert.deepEqual(core.memoToItems('쿠팡 휴지 30롤', 23900).map((i) => [i.name, i.qty, i.amount]), [['쿠팡 휴지 30롤', 1, 23900]]);
 
   const sh = makeSheet();
@@ -775,6 +775,96 @@ test('품목 기록: 지출 줄에 안 보이는 꼬리표 → 줄이 밀리거�
   p({ action: 'delete', sheet: pz.sheet, row: pz.row, expect: { major: pz.major, minor: pz.minor, memo: pz.memo } });
   assert.equal(sh.meta.length, 0, '지운 줄의 꼬리표는 사라짐');
   assert.equal(it.getLastRow(), 2, '품목 기록은 남음');
+});
+
+test('품목 종류: 기본 목록 탭, 목록 이름으로 맞추기, 새 종류 덧붙이기, 이름만으로 종류 붙이기, 기준가', () => {
+  const core = require('../sheet/core.js');
+  const seed = core.kindSeed();
+  assert.equal(seed.length, 83);
+  const g = (n) => (core.kindGuess(n, seed) || {}).name;
+  assert.equal(g('샴푸'), '샴푸');
+  assert.equal(g('휴지'), '화장지', '비슷한 이름');
+  assert.equal(g('다우니 섬유유연제 2.6L'), '섬유유연제', '이름 안에 든 종류');
+  assert.equal(g('세탁세제 액체'), '세탁세제(액체)', '띄어쓰기·괄호 무시');
+  assert.equal(g('비타민'), undefined);
+
+  // 단위 가격 · 기준가 (3번 이상 샀을 때만 ✅)
+  const buy = (date, amount, size, qty = 1) => ({ kind: '세탁세제(액체)', date, amount, size, unit: 'ml', qty, pack: 1, r: 1 });
+  let st = core.kindStats([buy('2026-11-01', 8100, 2000), buy('2026-10-01', 12000, 2000)], '세탁세제(액체)', '100ml', '2026-12-09');
+  assert.equal(st.n, 2);
+  assert.equal(st.min.per, 405);
+  assert.equal(st.good, null, '두 번으로는 기준가 없음');
+  const items = [buy('2026-11-01', 8100, 2000), buy('2026-10-01', 12000, 2000), buy('2026-09-01', 11000, 2000), buy('2026-08-01', 13000, 2000), buy('2025-01-01', 1000, 2000)];
+  st = core.kindStats(items, '세탁세제(액체)', '100ml', '2026-12-09');
+  assert.equal(st.n, 4, '1년 지난 건 빼고');
+  assert.equal(st.median, 575);
+  assert.ok(core.kindJudge(500, st).good);
+  assert.equal(core.kindJudge(725, st).pct, 26);
+  assert.ok(!core.kindJudge(725, st).good);
+  assert.equal(core.itemPer({ amount: 23900, unit: '개', size: 30, qty: 1 }, '롤'), 23900 / 30, '개수 단위는 한 포장 개수로');
+  assert.equal(core.tagPer({ price: 31900, size: 2200, unit: 'ml', pack: 2 }, '100ml'), 725);
+
+  // 시트 스크립트
+  const sh = makeSheet();
+  const props = { PIN: '1234', ANTHROPIC_KEY: 'sk-ant-api03-good000000' };
+  const net = { up: true };
+  const asked = [];
+  net.anthropic = (url, opts) => {
+    const body = JSON.parse(opts.payload);
+    assert.equal(typeof body.messages[0].content, 'string', '종류 붙이기는 글자만');
+    assert.match(body.messages[0].content, /\[종류 목록\]/);
+    const names = body.messages[0].content.split('[물건 이름]\n')[1].split('\n');
+    asked.push(...names);
+    const kinds = names.map((n, i) => (/비타민/.test(n) ? { i, kind: '비타민', kind_new: true, kind_unit: '개' } : { i, kind: '액체세제', kind_new: false, kind_unit: '100ml' }));
+    return { code: 200, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ kinds }) }] } };
+  };
+  const env = loadScript([sh], props, net);
+  const p = (b) => env.post({ pin: '1234', ...b });
+
+  // 이름만으로: 목록에서 찾은 건 AI에 안 물음
+  let r = p({ action: 'items.classify', names: ['샴푸', '비타민C 1000', '퍼실 파워젤'] });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(r.result.kinds.map((k) => k.kind), ['샴푸', '비타민', '세탁세제(액체)'], 'AI 답도 목록 이름으로 맞춤');
+  assert.deepEqual(asked.splice(0), ['0. 비타민C 1000', '1. 퍼실 파워젤']);
+  assert.ok(r.result.kinds[1].kindNew);
+
+  // 읽기만 했을 때는 탭을 만들지 않음
+  let data = p({ action: 'data' }).data;
+  const tabs = () => p({ action: 'items.index' }).result;
+  assert.equal(tabs().kinds.length, 83);
+  assert.ok(!env.ss.getSheetByName('품목종류'), '읽기만 해서는 탭을 안 만듦');
+
+  // 품목 기록: 종류를 목록 이름으로, 새 종류는 품목종류 탭 맨 아래에
+  const row = data.months.flatMap((m) => m.rows).find((x) => x.memo === '자담치킨(22)');
+  const ref = { sheet: row.sheet, row: row.row, expect: { major: row.major, minor: row.minor, memo: row.memo }, entry: { date: row.date, amount: row.amount, memo: row.memo } };
+  r = p({
+    action: 'items.attach',
+    ...ref,
+    rows: [
+      { date: row.date, name: '리큐 2L', baseName: '리큐', size: 2000, unit: 'ml', qty: 1, pack: 1, amount: 8900, kind: '액체세제', source: '영수증' },
+      { date: row.date, name: '비타민C', baseName: '비타민C', size: 60, unit: '개', qty: 1, pack: 1, amount: 13100, kind: '비타민', kindNew: true, kindUnit: '개', source: '영수증' },
+      { date: row.date, name: '옛날 품목', baseName: '옛날 품목', size: null, unit: '개', qty: 1, pack: 1, amount: 0, source: '내용' },
+    ],
+  });
+  assert.ok(r.ok, r.error);
+  assert.deepEqual(r.result.items.map((x) => x.kind), ['세탁세제(액체)', '비타민', '']);
+  const idx = tabs();
+  assert.equal(idx.kinds.length, 84);
+  assert.deepEqual(idx.kinds[83], { group: '새 종류', name: '비타민', unit: '개', alias: [] });
+  assert.equal(idx.unkinded, 1);
+
+  // 두 분이 탭에서 이름을 바꾸면 그대로 따름 (예전 이름은 비슷한 이름에)
+  const ksh = env.ss.getSheetByName('품목종류');
+  assert.ok(ksh, '처음 기록할 때 탭이 생김');
+  ksh.set(85, 2, '영양제');
+  ksh.set(85, 4, '비타민');
+  assert.equal(core.kindResolve('비타민', tabs().kinds).name, '영양제');
+
+  // 예전 품목에 한 번에 종류 붙이기 ('종류' 칸만)
+  r = p({ action: 'items.backfill' });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.filled, 1);
+  assert.equal(tabs().unkinded, 0);
 });
 
 console.log(`\n${pass}개 통과`);

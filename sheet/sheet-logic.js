@@ -1225,10 +1225,10 @@ function ocrMerge(results, h) {
 
 /* ===== 가격표 읽기 (마트에서 찍어서 단가 비교) ===== */
 
-function tagPrompt(h) {
+function tagPrompt(h, kinds) {
   return [
     '한국 마트·가게의 가격표(또는 상품 포장) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
-    '{"name":"상품명 (가격표에 적힌 그대로)","base_name":"브랜드+종류만 (용량·개수·행사 빼고)","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","pack":한 묶음에 든 개수,"price":정가,"promo_price":할인 판매가,"promo":"행사","store":"가게 이름"}',
+    '{"name":"상품명 (가격표에 적힌 그대로)","base_name":"브랜드+종류만 (용량·개수·행사 빼고)","kind":"종류","kind_new":false,"kind_unit":"비교 단위","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","pack":한 묶음에 든 개수,"price":정가,"promo_price":할인 판매가,"promo":"행사","store":"가게 이름"}',
     '규칙:',
     '- 용량은 ml 또는 g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
     '- "500ml×6", "6입"처럼 묶음이면 size는 한 개 용량(500), pack은 개수(6). 묶음이 아니면 pack 1.',
@@ -1236,17 +1236,20 @@ function tagPrompt(h) {
     '- promo: "1+1", "2+1" 같은 덤 행사면 그 글자 그대로. 없으면 "". (할인만 있으면 "")',
     '- base_name 예: "다우니 섬유유연제", "서울우유 흰우유", "신라면".',
     '- 가게 이름은 가격표에 있을 때만, 없으면 "". 모르는 글자는 지어내지 말고 "" 또는 0.',
+    '- 개수 단위 상품(화장지 30롤, 계란 30구, 물티슈 100매×3)은 unit "개", size 1, pack에 든 개수 전부 (30롤 → 30, 100매×3 → 300).',
+    kindBlock(kinds),
   ].join('\n');
 }
 
 function tagSchema() {
+  var kp = kindSchemaProps();
   var str = { type: 'string' };
   var int = { type: 'integer' };
   return {
     type: 'object',
     additionalProperties: false,
-    required: ['name', 'base_name', 'brand', 'size', 'unit', 'pack', 'price', 'promo_price', 'promo', 'store'],
-    properties: { name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, pack: int, price: int, promo_price: int, promo: str, store: str },
+    required: ['name', 'base_name', 'kind', 'kind_new', 'kind_unit', 'brand', 'size', 'unit', 'pack', 'price', 'promo_price', 'promo', 'store'],
+    properties: { kind: kp.kind, kind_new: kp.kind_new, kind_unit: kp.kind_unit, name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, pack: int, price: int, promo_price: int, promo: str, store: str },
   };
 }
 
@@ -1266,7 +1269,11 @@ function tagParse(text) {
   if (unit !== 'ml' && unit !== 'g') unit = '개';
   var promo = String(j.promo || '').replace(/\s/g, '');
   if (!/^\d+\+\d+$/.test(promo)) promo = '';
+  var k = kindFromJson(j);
   return {
+    kind: k.kind,
+    kindNew: k.kindNew,
+    kindUnit: k.kindUnit,
     name: String(j.name || '').trim(),
     baseName: String(j.base_name || j.name || '').trim(),
     brand: String(j.brand || '').trim(),
@@ -1326,19 +1333,22 @@ function tagUnit(v) {
 }
 
 /* ===== 품목 기록 (영수증·주문 내역 → 품목 목록) ===== */
-function itemsPrompt() {
+function itemsPrompt(kinds) {
   return [
     '영수증 또는 온라인 쇼핑 주문 내역(쿠팡·네이버 등) 화면입니다. 산 물건 목록을 아래 JSON 하나로만 답하세요. 설명이나 ``` 없이.',
-    '{"items":[{"name":"상품명 (적힌 그대로)","base_name":"브랜드+종류만 (용량·개수 빼고)","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","qty":산 개수,"amount":그 줄 금액}]}',
+    '{"items":[{"name":"상품명 (적힌 그대로)","base_name":"브랜드+종류만 (용량·개수 빼고)","kind":"종류","kind_new":false,"kind_unit":"비교 단위","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","qty":산 개수,"amount":그 줄 금액}]}',
     '규칙:',
     '- 물건 줄만. 합계·부가세·포인트·배송비·쿠폰·할인 줄은 넣지 마세요.',
-    '- 용량은 ml·g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
+    '- 용량은 ml·g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g).',
+    '- 종류의 비교 단위가 개수(개·롤·매·구·m·송이)면 unit "개", size는 한 포장에 든 그 개수 (화장지 30롤 → 30, 계란 30구 → 30, 라면 5입 → 5, 없으면 1).',
     '- qty는 산 개수(수량 칸), amount는 그 줄에 적힌 금액(수량×단가). 모르면 0.',
     '- base_name 예: "다우니 섬유유연제", "서울우유 흰우유", "신라면".',
     '- 글자가 안 보이면 지어내지 말고 그 품목은 빼세요.',
+    kindBlock(kinds),
   ].join('\n');
 }
 function itemsSchema() {
+  var kp = kindSchemaProps();
   var str = { type: 'string' };
   var int = { type: 'integer' };
   return {
@@ -1351,8 +1361,8 @@ function itemsSchema() {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['name', 'base_name', 'size', 'unit', 'qty', 'amount'],
-          properties: { name: str, base_name: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, qty: int, amount: int },
+          required: ['name', 'base_name', 'kind', 'kind_new', 'kind_unit', 'size', 'unit', 'qty', 'amount'],
+          properties: { name: str, base_name: str, kind: kp.kind, kind_new: kp.kind_new, kind_unit: kp.kind_unit, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, qty: int, amount: int },
         },
       },
     },
@@ -1372,11 +1382,15 @@ function itemsParse(text) {
         size = size ? size * 1000 : size;
       }
       if (unit !== 'ml' && unit !== 'g') unit = '개';
+      var k = kindFromJson(it);
       return {
+        kind: k.kind,
+        kindNew: k.kindNew,
+        kindUnit: k.kindUnit,
         name: String(it.name || '').trim(),
         baseName: String(it.base_name || it.name || '').trim(),
         brand: String(it.brand || String(it.base_name || it.name || '').trim().split(/\s+/)[0] || '').trim(), // 따로 묻지 않고 기준 이름 첫 낱말
-        size: unit === '개' ? null : size ? Math.round(size) : null,
+        size: unit === '개' ? (size && size > 1 ? Math.round(size) : null) : size ? Math.round(size) : null, // 개: 한 포장에 든 개수 (1이면 비움)
         unit: unit,
         qty: ocrNum(it.qty) || 1,
         amount: ocrNum(it.amount),
@@ -1424,8 +1438,14 @@ function memoToItems(memo, amount) {
       qty = Number(qm[1] || qm[2]) || 1;
       p = (p.slice(0, qm.index) + ' ' + p.slice(qm.index + qm[0].length)).trim();
     }
+    // 한 포장에 든 개수: '30구', '30롤', '100매', '5입' → 개수 단위로 비교할 수 있게
+    if (unit === '개') {
+      var cm = p.match(/(\d+)\s*(?:구|롤|매|입)(?![가-힣])/);
+      if (cm && Number(cm[1]) > 1) size = Number(cm[1]);
+      else size = null;
+    }
     var name = p.replace(/\s+/g, ' ').trim() || parts[0];
-    return { name: name, baseName: name, brand: '', size: unit === '개' ? null : size, unit: unit, qty: qty, amount: amt };
+    return { name: name, baseName: name.replace(/\s*\d+\s*(?:구|롤|매|입)(?![가-힣])/, '').trim() || name, brand: '', size: size, unit: unit, qty: qty, amount: amt };
   });
   // 금액이 빠진 품목이 하나뿐이면 나머지 금액을 채움 (품목 하나면 지출 금액 그대로)
   var missing = items.filter(function (it) {
@@ -1444,7 +1464,6 @@ function memoToItems(memo, amount) {
 function itemsEntryKey(e) {
   return [e.date || '', e.amount === null || e.amount === undefined ? '' : Number(e.amount), String(e.memo || '').trim()].join('|');
 }
-/** 꼬리표로 찾은 품목이 이 지출 것이 맞는지: 날짜·금액·내용 중 둘 이상 같아야 */
 /** 한 지출의 품목 고르기: 꼬리표로 → 꼬리표가 다른 지출로 밀려났거나 없으면 '날짜|금액|내용'으로 (앱·시트 스크립트 같이 씀) */
 function itemsPick(all, id, key) {
   var mine = id
@@ -1459,12 +1478,317 @@ function itemsPick(all, id, key) {
     });
   return mine;
 }
+/** 꼬리표로 찾은 품목이 이 지출 것이 맞는지: 날짜·금액·내용 중 둘 이상 같아야 */
 function itemsKeyClose(a, b) {
   var x = String(a || '').split('|'), y = String(b || '').split('|');
   if (x.length < 3 || y.length < 3) return false;
   var same = 0;
   for (var i = 0; i < 3; i++) if (x[i] === y[i]) same++;
   return same >= 2;
+}
+
+/* ===== 품목 종류 (비교 기준) =====
+ * '품목종류' 탭: 묶음 | 종류 | 비교 단위 | 비슷한 이름
+ * 처음엔 아래 기본 목록으로 채우고(한국소비자원 참가격 분류를 뼈대로), 쓰면서 AI가 새 종류를 덧붙여요.
+ * 비교 단위: '100ml'·'100g'은 용량으로, 나머지(개·롤·매·구·m·송이)는 한 포장에 든 개수로 비교.
+ */
+var KIND_UNITS = ['100ml', '100g', '개', '롤', '매', '구', 'm', '송이'];
+var KIND_SEED = [
+  ['가사용품', '세탁세제(액체)', '100ml', '액체세제, 빨래세제'],
+  ['가사용품', '세탁세제(가루)', '100g', '가루세제, 분말세제'],
+  ['가사용품', '세탁세제(캡슐)', '개', '캡슐세제, 세탁캡슐'],
+  ['가사용품', '섬유유연제', '100ml', '유연제'],
+  ['가사용품', '주방세제', '100ml', '퐁퐁, 설거지세제'],
+  ['가사용품', '표백제', '100ml', '락스, 산소표백제'],
+  ['가사용품', '욕실세정제', '100ml', '욕실청소, 곰팡이제거제'],
+  ['가사용품', '식기세척기세제', '100g', ''],
+  ['가사용품', '식기세척기세제(캡슐)', '개', '식세기캡슐, 식세기 세제 캡슐'],
+  ['가사용품', '키친타월', '매', '키친타올, 페이퍼타월'],
+  ['가사용품', '물티슈', '매', ''],
+  ['가사용품', '랩', 'm', '위생랩, 크린랩'],
+  ['가사용품', '호일', 'm', '쿠킹호일, 알루미늄호일'],
+  ['가사용품', '비닐봉투·지퍼백', '개', '위생백, 지퍼백, 비닐팩'],
+  ['가사용품', '쓰레기봉투', '개', '종량제봉투'],
+  ['가사용품', '고무장갑', '개', ''],
+  ['위생용품', '화장지', '롤', '휴지, 두루마리, 두루마리휴지'],
+  ['위생용품', '미용티슈', '매', '각티슈, 티슈'],
+  ['위생용품', '치약', '100g', ''],
+  ['위생용품', '샴푸', '100ml', ''],
+  ['위생용품', '린스·컨디셔너', '100ml', '린스, 컨디셔너, 트리트먼트'],
+  ['위생용품', '바디워시', '100ml', '바디샴푸, 샤워젤'],
+  ['위생용품', '핸드워시', '100ml', '손세정제, 물비누'],
+  ['위생용품', '구강청결제', '100ml', '가그린, 리스테린'],
+  ['위생용품', '비누', '100g', ''],
+  ['위생용품', '칫솔', '개', ''],
+  ['위생용품', '면도기·면도날', '개', '면도기, 면도날'],
+  ['위생용품', '생리대', '개', ''],
+  ['화장품', '로션', '100ml', ''],
+  ['화장품', '스킨', '100ml', '토너'],
+  ['화장품', '선크림', '100ml', '썬크림, 자외선차단제'],
+  ['화장품', '클렌징폼', '100g', '폼클렌징'],
+  ['곡물가공품', '쌀', '100g', '백미, 현미'],
+  ['곡물가공품', '밀가루', '100g', '중력분, 박력분, 강력분'],
+  ['곡물가공품', '부침가루·튀김가루', '100g', '부침가루, 튀김가루'],
+  ['곡물가공품', '시리얼', '100g', '콘푸레이크'],
+  ['곡물가공품', '식빵', '100g', ''],
+  ['곡물가공품', '라면(봉지)', '개', '라면, 봉지라면'],
+  ['곡물가공품', '라면(컵)', '개', '컵라면'],
+  ['곡물가공품', '즉석밥', '개', '햇반, 오뚜기밥'],
+  ['곡물가공품', '국수·소면', '100g', '소면, 국수, 중면'],
+  ['곡물가공품', '떡', '100g', '떡국떡, 떡볶이떡'],
+  ['가공식품·조미료', '참치캔', '100g', '참치, 참치통조림'],
+  ['가공식품·조미료', '햄·통조림햄', '100g', '스팸, 리챔, 햄'],
+  ['가공식품·조미료', '소시지', '100g', '비엔나'],
+  ['가공식품·조미료', '어묵', '100g', '오뎅'],
+  ['가공식품·조미료', '두부', '100g', ''],
+  ['가공식품·조미료', '만두', '100g', '냉동만두'],
+  ['가공식품·조미료', '김(조미김)', '매', '김, 조미김, 도시락김'],
+  ['가공식품·조미료', '간장', '100ml', '진간장, 양조간장'],
+  ['가공식품·조미료', '식용유', '100ml', '카놀라유, 포도씨유, 콩기름'],
+  ['가공식품·조미료', '참기름', '100ml', '들기름'],
+  ['가공식품·조미료', '고추장', '100g', ''],
+  ['가공식품·조미료', '된장', '100g', '쌈장'],
+  ['가공식품·조미료', '설탕', '100g', ''],
+  ['가공식품·조미료', '소금', '100g', '천일염'],
+  ['유제품·달걀', '우유', '100ml', '흰우유'],
+  ['유제품·달걀', '두유', '100ml', ''],
+  ['유제품·달걀', '요구르트', '100ml', '요거트, 야쿠르트'],
+  ['유제품·달걀', '치즈', '100g', '슬라이스치즈'],
+  ['유제품·달걀', '계란', '구', '달걀, 유정란, 란'],
+  ['차·음료·주류', '생수', '100ml', '물, 먹는샘물'],
+  ['차·음료·주류', '탄산음료', '100ml', '콜라, 사이다, 탄산수'],
+  ['차·음료·주류', '주스', '100ml', ''],
+  ['차·음료·주류', '커피(캔·병)', '100ml', '캔커피'],
+  ['차·음료·주류', '커피(믹스·캡슐)', '개', '커피믹스, 캡슐커피, 믹스커피'],
+  ['차·음료·주류', '원두커피', '100g', '원두'],
+  ['차·음료·주류', '맥주', '100ml', ''],
+  ['차·음료·주류', '소주', '100ml', ''],
+  ['과자·빙과류', '과자', '100g', '스낵'],
+  ['과자·빙과류', '초콜릿', '100g', ''],
+  ['과자·빙과류', '아이스크림', '개', ''],
+  ['과자·빙과류', '견과류', '100g', '아몬드, 호두'],
+  ['축산·수산', '돼지고기', '100g', '삼겹살, 목살, 앞다리'],
+  ['축산·수산', '소고기', '100g', '한우, 등심, 불고기'],
+  ['축산·수산', '닭고기', '100g', '닭, 닭가슴살, 닭다리'],
+  ['축산·수산', '생선', '100g', '고등어, 갈치, 연어'],
+  ['축산·수산', '냉동새우', '100g', '새우'],
+  ['채소·과일', '채소', '100g', '야채'],
+  ['채소·과일', '과일', '100g', ''],
+  ['채소·과일', '바나나', '송이', ''],
+  ['기타 생활', '건전지', '개', '배터리'],
+  ['기타 생활', '공기청정기 필터', '개', '공청필터, 공기청정기필터'],
+];
+
+function kindSeed() {
+  return KIND_SEED.map(function (k) {
+    return { group: k[0], name: k[1], unit: k[2], alias: kindAliasList(k[3]) };
+  });
+}
+function kindAliasList(s) {
+  return String(s || '')
+    .split(/[,，]/)
+    .map(function (x) {
+      return x.trim();
+    })
+    .filter(Boolean);
+}
+/** 띄어쓰기·괄호·가운뎃점 빼고 비교 ('세탁세제 액체' = '세탁세제(액체)') */
+function kindNorm(s) {
+  return String(s || '')
+    .replace(/[\s()（）·ㆍ.\-_/]/g, '')
+    .toLowerCase();
+}
+/** 이름이 종류 이름이나 비슷한 이름과 같으면 그 종류 */
+function kindResolve(name, kinds) {
+  var n = kindNorm(name);
+  if (!n) return null;
+  for (var i = 0; i < kinds.length; i++) {
+    var k = kinds[i];
+    if (kindNorm(k.name) === n) return k;
+  }
+  for (var j = 0; j < kinds.length; j++) {
+    var a = kinds[j].alias || [];
+    for (var x = 0; x < a.length; x++) if (kindNorm(a[x]) === n) return kinds[j];
+  }
+  return null;
+}
+/**
+ * AI 없이 상품명으로 종류 찾기: 같은 이름 → 이름 안에 종류·비슷한 이름이 들어 있으면 가장 긴 것
+ * '샴푸' → 샴푸, '다우니 섬유유연제 2.6L' → 섬유유연제. 두 글자 미만은 무시 ('물'·'란' 같은 오해 방지)
+ */
+function kindGuess(text, kinds) {
+  var hit = kindResolve(text, kinds);
+  if (hit) return hit;
+  var n = kindNorm(text);
+  var best = null, len = 0;
+  kinds.forEach(function (k) {
+    [k.name].concat(k.alias || []).forEach(function (w) {
+      var m = kindNorm(w);
+      if (m.length >= 2 && m.length > len && n.indexOf(m) >= 0) {
+        best = k;
+        len = m.length;
+      }
+    });
+  });
+  return best;
+}
+/** AI에 같이 보낼 종류 목록 (많이 산 순서로 최대 150개, 한 줄에 '이름|단위') */
+function kindsForPrompt(kinds, items) {
+  var used = {};
+  (items || []).forEach(function (it) {
+    if (it.kind) used[it.kind] = (used[it.kind] || 0) + 1;
+  });
+  return kinds
+    .map(function (k, i) {
+      return { k: k, i: i, n: used[k.name] || 0 };
+    })
+    .sort(function (a, b) {
+      return b.n - a.n || a.i - b.i;
+    })
+    .slice(0, 150)
+    .map(function (x) {
+      return x.k.name + '|' + x.k.unit;
+    })
+    .join('\n');
+}
+var KIND_RULES = [
+  '종류 규칙:',
+  '- 아래 [종류 목록]에서 가장 맞는 것을 이름 그대로 골라 kind에 쓰고 kind_new는 false.',
+  '- 맞는 게 없을 때만 새로 만드세요(kind_new true). "무엇에 쓰는 물건인가"로 짧게 (예: "고양이 모래", "비타민"). 브랜드·용량·맛·향은 빼세요.',
+  '- 쓰임이나 가격 기준이 다르면 다른 종류예요: 액체세제 ≠ 캡슐세제 ≠ 섬유유연제, 우유 ≠ 두유, 생수 ≠ 탄산음료.',
+  '- kind_unit은 그 종류의 비교 단위 (목록에 있으면 목록 것): 100ml, 100g, 개, 롤, 매, 구, m, 송이 중 하나.',
+].join('\n');
+function kindBlock(list) {
+  return KIND_RULES + '\n[종류 목록] 이름|비교 단위\n' + (list || '(아직 없음)');
+}
+function kindSchemaProps() {
+  return { kind: { type: 'string' }, kind_new: { type: 'boolean' }, kind_unit: { type: 'string', enum: KIND_UNITS } };
+}
+function kindFromJson(j) {
+  var u = String(j.kind_unit || '');
+  return { kind: String(j.kind || '').trim(), kindNew: !!j.kind_new, kindUnit: KIND_UNITS.indexOf(u) >= 0 ? u : '' };
+}
+
+/** 이름만으로 종류 붙이기 (사진 없이, '내용에서 가져오기'·직접 입력·예전 품목) */
+function classifyPrompt(names, list) {
+  return [
+    '집에서 산 물건 이름 목록입니다. 각각의 종류를 아래 JSON 하나로만 답하세요. 설명 없이.',
+    '{"kinds":[{"i":목록 번호,"kind":"종류","kind_new":새로 만든 종류면 true,"kind_unit":"비교 단위"}]}',
+    kindBlock(list),
+    '[물건 이름]',
+    names
+      .map(function (n, i) {
+        return i + '. ' + n;
+      })
+      .join('\n'),
+  ].join('\n');
+}
+function classifySchema() {
+  var props = kindSchemaProps();
+  props.i = { type: 'integer' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['kinds'],
+    properties: {
+      kinds: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['i', 'kind', 'kind_new', 'kind_unit'], properties: props } },
+    },
+  };
+}
+function classifyParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  return {
+    kinds: (j.kinds || []).map(function (k) {
+      var v = kindFromJson(k);
+      v.i = Number(k.i);
+      return v;
+    }),
+  };
+}
+
+/** AI가 붙인 종류를 목록 이름으로 맞추기 (비슷한 이름 → 목록 이름, 없으면 새 종류로 표시) */
+function kindApply(v, kinds) {
+  var k = kindResolve(v.kind, kinds) || (v.kind ? null : kindGuess([v.baseName, v.name].filter(Boolean).join(' '), kinds));
+  if (k) return { kind: k.name, kindNew: false, kindUnit: k.unit };
+  return { kind: v.kind || '', kindNew: !!v.kind, kindUnit: v.kindUnit || '' };
+}
+
+/* ----- 종류별 단위 가격 · 우리 집 기준가 ----- */
+function kindBase(unit) {
+  return unit === '100ml' ? 'ml' : unit === '100g' ? 'g' : '개';
+}
+/** 산 품목 하나의 단위 가격: ml·g이면 100당, 개수 단위면 1개(롤·매·구)당. 비교할 수 없으면 null */
+function itemPer(it, unit) {
+  var base = kindBase(unit);
+  if (!it || !it.amount || it.unit !== base) return null;
+  var qty = (it.qty || 1) * (it.pack || 1);
+  if (base === '개') return it.amount / (qty * (it.size || 1));
+  if (!it.size) return null;
+  return (it.amount / (qty * it.size)) * 100;
+}
+/** 가격표 카드의 단위 가격 (행사·할인 반영, tagUnit과 같은 기준) */
+function tagPer(v, unit) {
+  var u = tagUnit(v);
+  if (!u || kindBase(unit) !== v.unit) return null;
+  if (v.unit === '개') return u.perPack / ((v.pack || 1) * (v.size || 1));
+  return u.per;
+}
+function kindPerLabel(unit) {
+  return unit === '100ml' || unit === '100g' ? unit + '당' : '1' + unit + '당';
+}
+/**
+ * 같은 종류를 최근 1년 동안 산 기록 → 가장 쌌을 때, 보통(중간값), 기준가(하위 25%)
+ * 기준가는 3번 이상 산 기록이 있을 때만 (한두 번으로는 '싸다'를 말하기 어려워서)
+ */
+function kindStats(items, kind, unit, today) {
+  var from = String(Number(String(today).slice(0, 4)) - 1) + String(today).slice(4);
+  var list = (items || [])
+    .filter(function (it) {
+      return it.kind === kind && String(it.date) >= from;
+    })
+    .map(function (it) {
+      return { it: it, per: itemPer(it, unit) };
+    })
+    .filter(function (x) {
+      return x.per !== null && isFinite(x.per) && x.per > 0;
+    });
+  if (!list.length) return null;
+  var pers = list
+    .map(function (x) {
+      return x.per;
+    })
+    .sort(function (a, b) {
+      return a - b;
+    });
+  var q = function (p) {
+    var i = (pers.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+    return pers[lo] + (pers[hi] - pers[lo]) * (i - lo);
+  };
+  var min = list.slice().sort(function (a, b) {
+    return a.per - b.per;
+  })[0];
+  var last = list.slice().sort(function (a, b) {
+    return String(b.it.date).localeCompare(String(a.it.date)) || b.it.r - a.it.r;
+  })[0];
+  var r1 = function (x) {
+    return Math.round(x * 10) / 10;
+  };
+  return {
+    n: list.length,
+    min: { per: r1(min.per), item: min.it },
+    last: { per: r1(last.per), item: last.it },
+    median: r1(q(0.5)),
+    good: list.length >= 3 ? r1(q(0.25)) : null,
+  };
+}
+/** 이번 가격 판단: ✅ 기준가 이하 / 보통보다 몇 % 싸거나 비싼지 */
+function kindJudge(per, st) {
+  if (!st || per === null || per === undefined) return null;
+  var pct = Math.round(((per - st.median) / st.median) * 100);
+  return { pct: pct, good: st.good !== null && per <= st.good, cheapest: per <= st.min.per };
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -1514,6 +1838,23 @@ if (typeof module !== 'undefined' && module.exports) {
     itemsEntryKey: itemsEntryKey,
     itemsKeyClose: itemsKeyClose,
     itemsPick: itemsPick,
+    KIND_UNITS: KIND_UNITS,
+    kindSeed: kindSeed,
+    kindAliasList: kindAliasList,
+    kindNorm: kindNorm,
+    kindResolve: kindResolve,
+    kindGuess: kindGuess,
+    kindsForPrompt: kindsForPrompt,
+    kindApply: kindApply,
+    classifyPrompt: classifyPrompt,
+    classifySchema: classifySchema,
+    classifyParse: classifyParse,
+    kindBase: kindBase,
+    itemPer: itemPer,
+    tagPer: tagPer,
+    kindPerLabel: kindPerLabel,
+    kindStats: kindStats,
+    kindJudge: kindJudge,
   };
 }
 
@@ -1773,7 +2114,7 @@ function workbook_() {
 
 /* ===== 품목기록 탭 (가격표·영수증 품목. 앱 전용, 아래에 덧붙이기만) ===== */
 var ITEMS_SHEET = '품목기록';
-var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결', '지출'];
+var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결', '지출', '종류'];
 var ITEM_TAG = 'bi'; // 지출 줄에 붙이는 안 보이는 꼬리표(개발자 메타데이터) 이름
 
 function itemsSheet_() {
@@ -1783,9 +2124,12 @@ function itemsSheet_() {
     sh = ss.insertSheet(ITEMS_SHEET);
     sh.getRange(1, 1, 1, ITEMS_COLS.length).setValues([ITEMS_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
     sh.setFrozenRows(1);
-  } else if (String(sh.getRange(1, ITEMS_COLS.length).getValue()) !== ITEMS_COLS[ITEMS_COLS.length - 1]) {
-    // 예전에 만든 탭: 맨 끝 제목만 덧붙임
-    sh.getRange(1, ITEMS_COLS.length).setValue(ITEMS_COLS[ITEMS_COLS.length - 1]).setFontWeight('bold').setBackground('#EEF2FF');
+  } else {
+    // 예전에 만든 탭: 뒤에 새로 생긴 제목만 덧붙임 (있는 칸은 그대로)
+    var head = sh.getRange(1, 1, 1, ITEMS_COLS.length).getValues()[0];
+    for (var c = ITEMS_COLS.length - 1; c >= 0 && String(head[c]) !== ITEMS_COLS[c]; c--) {
+      if (String(head[c]) === '') sh.getRange(1, c + 1).setValue(ITEMS_COLS[c]).setFontWeight('bold').setBackground('#EEF2FF');
+    }
   }
   return sh;
 }
@@ -1805,7 +2149,7 @@ function itemsAdd_(rows, locked) {
   var vals = rows.map(function (r) {
     return [
       r.date, r.store, r.name, r.baseName, r.brand, r.size, r.unit, r.pack, r.qty, r.amount, r.promo, r.perPack,
-      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link, r.entry,
+      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link, r.entry, r.kind,
     ].map(clean);
   });
   var lock = locked ? null : LockService.getScriptLock();
@@ -1885,6 +2229,7 @@ function itemsAll_() {
       who: String(v[14]),
       link: String(v[15]),
       entry: String(v[16]),
+      kind: String(v[17] || ''),
     };
   });
 }
@@ -1911,11 +2256,15 @@ function itemsIndex_() {
         if (loc) tags.push({ sheet: loc.getSheet().getName(), row: loc.getRow(), id: md.getValue() });
       });
   } catch (err) {}
-  return { items: itemsAll_(), tags: tags, main: ctx.tabs[0] ? ctx.tabs[0].name : '' };
+  var items = itemsAll_();
+  return { items: items, tags: tags, main: ctx.tabs[0] ? ctx.tabs[0].name : '', kinds: kindsAll_(), unkinded: items.filter(function (it) { return !it.kind; }).length };
 }
 
 function itemsAction_(body) {
   if (body.action === 'items.index') return itemsIndex_();
+  if (body.action === 'items.kinds') return { kinds: kindsAll_() };
+  if (body.action === 'items.classify') return { kinds: kindsClassify_(body.names || []) };
+  if (body.action === 'items.backfill') return itemsBackfill_();
   if (body.action === 'items.forRow') return itemsForRow_(context_(), body); // 읽기만 → 저장 중이어도 기다리지 않음
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -1941,7 +2290,7 @@ function itemsAction_(body) {
           rowTagAdd_(tab.sheet, body.row, id);
         }
         itemsAdd_(
-          (body.rows || []).map(function (r) {
+          kindsKeep_(body.rows || []).map(function (r) {
             r.link = id;
             r.entry = key;
             return r;
@@ -1967,12 +2316,171 @@ function itemsAction_(body) {
           };
           sh.getRange(body.r, 3, 1, 3).setValues([[clean(f.name), clean(f.baseName || f.name), clean(f.brand)]]);
           sh.getRange(body.r, 6, 1, 5).setValues([[clean(f.size), clean(f.unit), clean(f.pack || 1), clean(f.qty || 1), clean(f.amount)]]);
+          if (f.kind !== undefined) {
+            var kk = kindsKeep_([f]);
+            sh.getRange(body.r, 18).setValue(clean(kk[0].kind));
+          }
         }
         return itemsForRow_(ctx, body);
       }
       default:
         throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
     }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ===== 품목종류 탭 (비교 기준: 묶음 | 종류 | 비교 단위 | 비슷한 이름) =====
+ * 처음 쓸 때 기본 목록으로 채우고, 그 뒤로는 두 분이 시트에서 고친 걸 그대로 따름.
+ * 앱은 맨 아래에 새 종류를 덧붙이기만 하고, 있는 줄은 고치지 않아요.
+ */
+var KIND_SHEET = '품목종류';
+var KIND_COLS = ['묶음', '종류', '비교 단위', '비슷한 이름'];
+function kindsSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(KIND_SHEET);
+  if (sh) return sh;
+  var lock = LockService.getScriptLock();
+  var mine = !lock.hasLock(); // 이미 잠금 안(품목 기록하기 등)에서 불렸으면 다시 잠그지 않음
+  if (mine) lock.waitLock(20000);
+  try {
+    sh = ss.getSheetByName(KIND_SHEET);
+    if (sh) return sh;
+    sh = ss.insertSheet(KIND_SHEET);
+    var seed = kindSeed();
+    sh.getRange(1, 1, 1, KIND_COLS.length).setValues([KIND_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
+    sh.getRange(2, 1, seed.length, KIND_COLS.length).setValues(
+      seed.map(function (k) {
+        return [k.group, k.name, k.unit, k.alias.join(', ')];
+      }),
+    );
+    sh.setFrozenRows(1);
+    sh.getRange(1, 6).setValue('가격 비교 기준이에요. 고치거나 지우거나 더해도 돼요. 이름을 바꾸면 예전 이름을 "비슷한 이름"에 남겨 두세요. 비교 단위: 100ml, 100g, 개, 롤, 매, 구, m, 송이').setFontColor('#8A94A3');
+    return sh;
+  } finally {
+    if (mine) lock.releaseLock();
+  }
+}
+/** 탭이 아직 없으면 기본 목록 (읽기만 할 때는 탭을 만들지 않음 → 품목을 처음 기록할 때 만들어짐) */
+function kindsAll_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(KIND_SHEET);
+  if (!sh) return kindSeed();
+  if (sh.getLastRow() < 2) return [];
+  return sh
+    .getRange(2, 1, sh.getLastRow() - 1, KIND_COLS.length)
+    .getValues()
+    .map(function (v) {
+      var unit = String(v[2]).trim();
+      return { group: String(v[0]).trim(), name: String(v[1]).trim(), unit: KIND_UNITS.indexOf(unit) >= 0 ? unit : '개', alias: kindAliasList(v[3]) };
+    })
+    .filter(function (k) {
+      return k.name;
+    });
+}
+/** 새 종류를 맨 아래에 덧붙이기 (이미 있으면 건너뜀) */
+function kindsAppend_(list, kinds) {
+  var add = [];
+  list.forEach(function (k) {
+    if (!k.kind || kindResolve(k.kind, kinds.concat(add))) return;
+    add.push({ group: '새 종류', name: String(k.kind).slice(0, 40), unit: KIND_UNITS.indexOf(k.kindUnit) >= 0 ? k.kindUnit : '개', alias: [] });
+  });
+  if (!add.length) return add;
+  var sh = kindsSheet_();
+  sh.getRange(sh.getLastRow() + 1, 1, add.length, KIND_COLS.length).setValues(
+    add.map(function (k) {
+      return [k.group, /^[=+\-@]/.test(k.name) ? "'" + k.name : k.name, k.unit, ''];
+    }),
+  );
+  return add;
+}
+/** 저장할 품목의 종류를 목록 이름으로 맞추고, 새 종류는 탭에 덧붙임 */
+function kindsKeep_(rows) {
+  kindsSheet_(); // 처음 기록할 때 탭을 만들어 두 분이 보고 고칠 수 있게
+  var kinds = kindsAll_();
+  var fixed = rows.map(function (r) {
+    if (!r.kind) return r;
+    var k = kindResolve(r.kind, kinds);
+    r.kind = k ? k.name : String(r.kind).trim().slice(0, 40);
+    if (!k) r.kindNew = true;
+    return r;
+  });
+  kindsAppend_(
+    fixed.filter(function (r) {
+      return r.kindNew;
+    }),
+    kinds,
+  );
+  return fixed;
+}
+/** 이름만으로 종류 붙이기: 목록에서 먼저 찾고, 못 찾은 것만 Claude에 (글자만, 사진 없이). Claude가 없으면 찾은 것만 */
+function kindsClassify_(names, kinds, items) {
+  names = (names || []).slice(0, 200).map(function (n) {
+    return String(n || '').slice(0, 100);
+  });
+  kinds = kinds || kindsAll_();
+  var out = names.map(function (n) {
+    var k = kindGuess(n, kinds);
+    return k ? { kind: k.name, kindNew: false, kindUnit: k.unit } : { kind: '', kindNew: false, kindUnit: '' };
+  });
+  var todo = [];
+  out.forEach(function (o, i) {
+    if (!o.kind && names[i]) todo.push(i);
+  });
+  var key = PropertiesService.getScriptProperties().getProperty(OCR_KEYS.claude);
+  if (!todo.length || !key) return out;
+  var ask = todo.map(function (i) {
+    return names[i];
+  });
+  try {
+    var res = UrlFetchApp.fetch(CLAUDE_API + '/messages', claudeTextRequest_(key, classifyPrompt(ask, kindsForPrompt(kinds, items || itemsAll_())), classifySchema()));
+    var r = claudeReadResponse_(CLAUDE_READER, res, 0, classifyParse);
+    if (r.ok)
+      r.value.kinds.forEach(function (k) {
+        var i = todo[k.i];
+        if (i === undefined || !k.kind) return;
+        out[i] = kindApply(k, kinds);
+      });
+  } catch (err) {}
+  return out;
+}
+/** 예전에 쌓인 품목 중 종류가 빈 것에 한 번에 종류 붙이기 (품목기록 '종류' 칸만 채움) */
+function itemsBackfill_() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var all = itemsAll_();
+    var todo = all
+      .filter(function (it) {
+        return !it.kind && it.name;
+      })
+      .slice(0, 100);
+    if (!todo.length) return { filled: 0, left: 0 };
+    var kinds = kindsAll_();
+    var got = kindsClassify_(
+      todo.map(function (it) {
+        return it.name;
+      }),
+      kinds,
+      all,
+    );
+    var rows = todo.map(function (it, i) {
+      return { r: it.r, kind: got[i].kind, kindNew: got[i].kindNew, kindUnit: got[i].kindUnit };
+    });
+    kindsAppend_(
+      rows.filter(function (x) {
+        return x.kind && x.kindNew;
+      }),
+      kinds,
+    );
+    var sh = itemsSheet_();
+    var filled = 0;
+    rows.forEach(function (x) {
+      if (!x.kind) return;
+      sh.getRange(x.r, 18).setValue(x.kind);
+      filled++;
+    });
+    return { filled: filled, left: all.filter(function (it) { return !it.kind; }).length - filled };
   } finally {
     lock.releaseLock();
   }
@@ -2421,6 +2929,22 @@ function ocrRequest_(key, model, prompt, image) {
   };
 }
 
+/** 글자만 보내는 Claude 요청 (종류 붙이기) */
+function claudeTextRequest_(key, prompt, schema) {
+  return {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': CLAUDE_VERSION },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: CLAUDE_READER,
+      max_tokens: 4000,
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } },
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  };
+}
+
 function claudeRequest_(key, model, prompt, image, schema, effort) {
   return {
     url: CLAUDE_API + '/messages',
@@ -2569,8 +3093,9 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
 
 /** 가격표: 상품·용량·가격·행사를 읽고 단가 계산 (시트는 건드리지 않음) */
 function ocrItems_(claudeKey, freeKey, image) {
+  var kinds = kindsAll_();
   var out = ocrRun_(claudeKey, freeKey, image, {
-    prompt: itemsPrompt(),
+    prompt: itemsPrompt(kindsForPrompt(kinds, itemsAll_())),
     schema: itemsSchema(),
     parse: itemsParse,
     need: 1,
@@ -2585,12 +3110,22 @@ function ocrItems_(claudeKey, freeKey, image) {
   var best = out.results.filter(function (r) {
     return r.ok && r.value && r.value.items.length;
   })[0];
-  return { items: best ? best.value.items : [], results: out.results, engine: out.engine };
+  var items = best
+    ? best.value.items.map(function (it) {
+        var k = kindApply(it, kinds); // AI가 붙인 종류를 목록 이름으로 맞춤
+        it.kind = k.kind;
+        it.kindNew = k.kindNew;
+        it.kindUnit = k.kindUnit;
+        return it;
+      })
+    : [];
+  return { items: items, results: out.results, engine: out.engine };
 }
 
 function ocrPriceTag_(claudeKey, freeKey, image, hints) {
+  var kinds = kindsAll_();
   var out = ocrRun_(claudeKey, freeKey, image, {
-    prompt: tagPrompt(hints),
+    prompt: tagPrompt(hints, kindsForPrompt(kinds, itemsAll_())),
     schema: tagSchema(),
     parse: tagParse,
     need: 1, // 가격표는 글자가 크고 단순해서 하나만 읽어도 충분 (무료는 두 개 동시에 보내 먼저 성공한 쪽)
@@ -2600,6 +3135,12 @@ function ocrPriceTag_(claudeKey, freeKey, image, hints) {
     unusableMsg: 'Claude가 가격을 읽지 못했어요',
   });
   var merged = tagMerge(out.results);
+  if (merged) {
+    var tk = kindApply(merged, kinds);
+    merged.kind = tk.kind;
+    merged.kindNew = tk.kindNew;
+    merged.kindUnit = tk.kindUnit;
+  }
   return { merged: merged, unit: tagUnit(merged), results: out.results, engine: out.engine };
 }
 

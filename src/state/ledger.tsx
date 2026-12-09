@@ -301,10 +301,21 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const [itemsAsk, setItemsAsk] = useState<(ItemsAsk & { label: string }) | null>(null);
   // 품목기록은 홈이 뜬 뒤 뒤에서 한 번 받아 둠 → 상세 화면을 열면 기다리지 않고 바로 보임
   const [itemsIdx, setItemsIdx] = useState<ItemsIndex | null>(null);
+  const backfilled = useRef<unknown>(null);
   const reloadItems = useCallback(() => {
     backend
       ?.itemsIndex()
-      .then(setItemsIdx)
+      .then((idx) => {
+        setItemsIdx(idx);
+        // 종류가 빈 예전 품목이 있으면 뒤에서 한 번 종류 붙이기 (연결마다 한 번, 품목기록 '종류' 칸만)
+        if (idx.unkinded && backfilled.current !== backend) {
+          backfilled.current = backend;
+          backend
+            .itemsBackfill()
+            .then((r) => (r.filled ? backend.itemsIndex().then(setItemsIdx) : undefined))
+            .catch(() => {});
+        }
+      })
       .catch(() => {}); // 못 받으면 상세 화면이 그 지출 것만 따로 불러옴
   }, [backend]);
   // 가계부를 새로 받을 때마다(저장 후 포함) 같이 새로 받음 → 줄이 밀려도 꼬리표 위치가 맞음

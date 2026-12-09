@@ -254,7 +254,7 @@ function workbook_() {
 
 /* ===== 품목기록 탭 (가격표·영수증 품목. 앱 전용, 아래에 덧붙이기만) ===== */
 var ITEMS_SHEET = '품목기록';
-var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결', '지출'];
+var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결', '지출', '종류'];
 var ITEM_TAG = 'bi'; // 지출 줄에 붙이는 안 보이는 꼬리표(개발자 메타데이터) 이름
 
 function itemsSheet_() {
@@ -264,9 +264,12 @@ function itemsSheet_() {
     sh = ss.insertSheet(ITEMS_SHEET);
     sh.getRange(1, 1, 1, ITEMS_COLS.length).setValues([ITEMS_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
     sh.setFrozenRows(1);
-  } else if (String(sh.getRange(1, ITEMS_COLS.length).getValue()) !== ITEMS_COLS[ITEMS_COLS.length - 1]) {
-    // 예전에 만든 탭: 맨 끝 제목만 덧붙임
-    sh.getRange(1, ITEMS_COLS.length).setValue(ITEMS_COLS[ITEMS_COLS.length - 1]).setFontWeight('bold').setBackground('#EEF2FF');
+  } else {
+    // 예전에 만든 탭: 뒤에 새로 생긴 제목만 덧붙임 (있는 칸은 그대로)
+    var head = sh.getRange(1, 1, 1, ITEMS_COLS.length).getValues()[0];
+    for (var c = ITEMS_COLS.length - 1; c >= 0 && String(head[c]) !== ITEMS_COLS[c]; c--) {
+      if (String(head[c]) === '') sh.getRange(1, c + 1).setValue(ITEMS_COLS[c]).setFontWeight('bold').setBackground('#EEF2FF');
+    }
   }
   return sh;
 }
@@ -286,7 +289,7 @@ function itemsAdd_(rows, locked) {
   var vals = rows.map(function (r) {
     return [
       r.date, r.store, r.name, r.baseName, r.brand, r.size, r.unit, r.pack, r.qty, r.amount, r.promo, r.perPack,
-      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link, r.entry,
+      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link, r.entry, r.kind,
     ].map(clean);
   });
   var lock = locked ? null : LockService.getScriptLock();
@@ -366,6 +369,7 @@ function itemsAll_() {
       who: String(v[14]),
       link: String(v[15]),
       entry: String(v[16]),
+      kind: String(v[17] || ''),
     };
   });
 }
@@ -392,11 +396,15 @@ function itemsIndex_() {
         if (loc) tags.push({ sheet: loc.getSheet().getName(), row: loc.getRow(), id: md.getValue() });
       });
   } catch (err) {}
-  return { items: itemsAll_(), tags: tags, main: ctx.tabs[0] ? ctx.tabs[0].name : '' };
+  var items = itemsAll_();
+  return { items: items, tags: tags, main: ctx.tabs[0] ? ctx.tabs[0].name : '', kinds: kindsAll_(), unkinded: items.filter(function (it) { return !it.kind; }).length };
 }
 
 function itemsAction_(body) {
   if (body.action === 'items.index') return itemsIndex_();
+  if (body.action === 'items.kinds') return { kinds: kindsAll_() };
+  if (body.action === 'items.classify') return { kinds: kindsClassify_(body.names || []) };
+  if (body.action === 'items.backfill') return itemsBackfill_();
   if (body.action === 'items.forRow') return itemsForRow_(context_(), body); // 읽기만 → 저장 중이어도 기다리지 않음
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -422,7 +430,7 @@ function itemsAction_(body) {
           rowTagAdd_(tab.sheet, body.row, id);
         }
         itemsAdd_(
-          (body.rows || []).map(function (r) {
+          kindsKeep_(body.rows || []).map(function (r) {
             r.link = id;
             r.entry = key;
             return r;
@@ -448,12 +456,171 @@ function itemsAction_(body) {
           };
           sh.getRange(body.r, 3, 1, 3).setValues([[clean(f.name), clean(f.baseName || f.name), clean(f.brand)]]);
           sh.getRange(body.r, 6, 1, 5).setValues([[clean(f.size), clean(f.unit), clean(f.pack || 1), clean(f.qty || 1), clean(f.amount)]]);
+          if (f.kind !== undefined) {
+            var kk = kindsKeep_([f]);
+            sh.getRange(body.r, 18).setValue(clean(kk[0].kind));
+          }
         }
         return itemsForRow_(ctx, body);
       }
       default:
         throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
     }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ===== 품목종류 탭 (비교 기준: 묶음 | 종류 | 비교 단위 | 비슷한 이름) =====
+ * 처음 쓸 때 기본 목록으로 채우고, 그 뒤로는 두 분이 시트에서 고친 걸 그대로 따름.
+ * 앱은 맨 아래에 새 종류를 덧붙이기만 하고, 있는 줄은 고치지 않아요.
+ */
+var KIND_SHEET = '품목종류';
+var KIND_COLS = ['묶음', '종류', '비교 단위', '비슷한 이름'];
+function kindsSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(KIND_SHEET);
+  if (sh) return sh;
+  var lock = LockService.getScriptLock();
+  var mine = !lock.hasLock(); // 이미 잠금 안(품목 기록하기 등)에서 불렸으면 다시 잠그지 않음
+  if (mine) lock.waitLock(20000);
+  try {
+    sh = ss.getSheetByName(KIND_SHEET);
+    if (sh) return sh;
+    sh = ss.insertSheet(KIND_SHEET);
+    var seed = kindSeed();
+    sh.getRange(1, 1, 1, KIND_COLS.length).setValues([KIND_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
+    sh.getRange(2, 1, seed.length, KIND_COLS.length).setValues(
+      seed.map(function (k) {
+        return [k.group, k.name, k.unit, k.alias.join(', ')];
+      }),
+    );
+    sh.setFrozenRows(1);
+    sh.getRange(1, 6).setValue('가격 비교 기준이에요. 고치거나 지우거나 더해도 돼요. 이름을 바꾸면 예전 이름을 "비슷한 이름"에 남겨 두세요. 비교 단위: 100ml, 100g, 개, 롤, 매, 구, m, 송이').setFontColor('#8A94A3');
+    return sh;
+  } finally {
+    if (mine) lock.releaseLock();
+  }
+}
+/** 탭이 아직 없으면 기본 목록 (읽기만 할 때는 탭을 만들지 않음 → 품목을 처음 기록할 때 만들어짐) */
+function kindsAll_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(KIND_SHEET);
+  if (!sh) return kindSeed();
+  if (sh.getLastRow() < 2) return [];
+  return sh
+    .getRange(2, 1, sh.getLastRow() - 1, KIND_COLS.length)
+    .getValues()
+    .map(function (v) {
+      var unit = String(v[2]).trim();
+      return { group: String(v[0]).trim(), name: String(v[1]).trim(), unit: KIND_UNITS.indexOf(unit) >= 0 ? unit : '개', alias: kindAliasList(v[3]) };
+    })
+    .filter(function (k) {
+      return k.name;
+    });
+}
+/** 새 종류를 맨 아래에 덧붙이기 (이미 있으면 건너뜀) */
+function kindsAppend_(list, kinds) {
+  var add = [];
+  list.forEach(function (k) {
+    if (!k.kind || kindResolve(k.kind, kinds.concat(add))) return;
+    add.push({ group: '새 종류', name: String(k.kind).slice(0, 40), unit: KIND_UNITS.indexOf(k.kindUnit) >= 0 ? k.kindUnit : '개', alias: [] });
+  });
+  if (!add.length) return add;
+  var sh = kindsSheet_();
+  sh.getRange(sh.getLastRow() + 1, 1, add.length, KIND_COLS.length).setValues(
+    add.map(function (k) {
+      return [k.group, /^[=+\-@]/.test(k.name) ? "'" + k.name : k.name, k.unit, ''];
+    }),
+  );
+  return add;
+}
+/** 저장할 품목의 종류를 목록 이름으로 맞추고, 새 종류는 탭에 덧붙임 */
+function kindsKeep_(rows) {
+  kindsSheet_(); // 처음 기록할 때 탭을 만들어 두 분이 보고 고칠 수 있게
+  var kinds = kindsAll_();
+  var fixed = rows.map(function (r) {
+    if (!r.kind) return r;
+    var k = kindResolve(r.kind, kinds);
+    r.kind = k ? k.name : String(r.kind).trim().slice(0, 40);
+    if (!k) r.kindNew = true;
+    return r;
+  });
+  kindsAppend_(
+    fixed.filter(function (r) {
+      return r.kindNew;
+    }),
+    kinds,
+  );
+  return fixed;
+}
+/** 이름만으로 종류 붙이기: 목록에서 먼저 찾고, 못 찾은 것만 Claude에 (글자만, 사진 없이). Claude가 없으면 찾은 것만 */
+function kindsClassify_(names, kinds, items) {
+  names = (names || []).slice(0, 200).map(function (n) {
+    return String(n || '').slice(0, 100);
+  });
+  kinds = kinds || kindsAll_();
+  var out = names.map(function (n) {
+    var k = kindGuess(n, kinds);
+    return k ? { kind: k.name, kindNew: false, kindUnit: k.unit } : { kind: '', kindNew: false, kindUnit: '' };
+  });
+  var todo = [];
+  out.forEach(function (o, i) {
+    if (!o.kind && names[i]) todo.push(i);
+  });
+  var key = PropertiesService.getScriptProperties().getProperty(OCR_KEYS.claude);
+  if (!todo.length || !key) return out;
+  var ask = todo.map(function (i) {
+    return names[i];
+  });
+  try {
+    var res = UrlFetchApp.fetch(CLAUDE_API + '/messages', claudeTextRequest_(key, classifyPrompt(ask, kindsForPrompt(kinds, items || itemsAll_())), classifySchema()));
+    var r = claudeReadResponse_(CLAUDE_READER, res, 0, classifyParse);
+    if (r.ok)
+      r.value.kinds.forEach(function (k) {
+        var i = todo[k.i];
+        if (i === undefined || !k.kind) return;
+        out[i] = kindApply(k, kinds);
+      });
+  } catch (err) {}
+  return out;
+}
+/** 예전에 쌓인 품목 중 종류가 빈 것에 한 번에 종류 붙이기 (품목기록 '종류' 칸만 채움) */
+function itemsBackfill_() {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var all = itemsAll_();
+    var todo = all
+      .filter(function (it) {
+        return !it.kind && it.name;
+      })
+      .slice(0, 100);
+    if (!todo.length) return { filled: 0, left: 0 };
+    var kinds = kindsAll_();
+    var got = kindsClassify_(
+      todo.map(function (it) {
+        return it.name;
+      }),
+      kinds,
+      all,
+    );
+    var rows = todo.map(function (it, i) {
+      return { r: it.r, kind: got[i].kind, kindNew: got[i].kindNew, kindUnit: got[i].kindUnit };
+    });
+    kindsAppend_(
+      rows.filter(function (x) {
+        return x.kind && x.kindNew;
+      }),
+      kinds,
+    );
+    var sh = itemsSheet_();
+    var filled = 0;
+    rows.forEach(function (x) {
+      if (!x.kind) return;
+      sh.getRange(x.r, 18).setValue(x.kind);
+      filled++;
+    });
+    return { filled: filled, left: all.filter(function (it) { return !it.kind; }).length - filled };
   } finally {
     lock.releaseLock();
   }
@@ -902,6 +1069,22 @@ function ocrRequest_(key, model, prompt, image) {
   };
 }
 
+/** 글자만 보내는 Claude 요청 (종류 붙이기) */
+function claudeTextRequest_(key, prompt, schema) {
+  return {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { 'x-api-key': key, 'anthropic-version': CLAUDE_VERSION },
+    muteHttpExceptions: true,
+    payload: JSON.stringify({
+      model: CLAUDE_READER,
+      max_tokens: 4000,
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: schema } },
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  };
+}
+
 function claudeRequest_(key, model, prompt, image, schema, effort) {
   return {
     url: CLAUDE_API + '/messages',
@@ -1050,8 +1233,9 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
 
 /** 가격표: 상품·용량·가격·행사를 읽고 단가 계산 (시트는 건드리지 않음) */
 function ocrItems_(claudeKey, freeKey, image) {
+  var kinds = kindsAll_();
   var out = ocrRun_(claudeKey, freeKey, image, {
-    prompt: itemsPrompt(),
+    prompt: itemsPrompt(kindsForPrompt(kinds, itemsAll_())),
     schema: itemsSchema(),
     parse: itemsParse,
     need: 1,
@@ -1066,12 +1250,22 @@ function ocrItems_(claudeKey, freeKey, image) {
   var best = out.results.filter(function (r) {
     return r.ok && r.value && r.value.items.length;
   })[0];
-  return { items: best ? best.value.items : [], results: out.results, engine: out.engine };
+  var items = best
+    ? best.value.items.map(function (it) {
+        var k = kindApply(it, kinds); // AI가 붙인 종류를 목록 이름으로 맞춤
+        it.kind = k.kind;
+        it.kindNew = k.kindNew;
+        it.kindUnit = k.kindUnit;
+        return it;
+      })
+    : [];
+  return { items: items, results: out.results, engine: out.engine };
 }
 
 function ocrPriceTag_(claudeKey, freeKey, image, hints) {
+  var kinds = kindsAll_();
   var out = ocrRun_(claudeKey, freeKey, image, {
-    prompt: tagPrompt(hints),
+    prompt: tagPrompt(hints, kindsForPrompt(kinds, itemsAll_())),
     schema: tagSchema(),
     parse: tagParse,
     need: 1, // 가격표는 글자가 크고 단순해서 하나만 읽어도 충분 (무료는 두 개 동시에 보내 먼저 성공한 쪽)
@@ -1081,6 +1275,12 @@ function ocrPriceTag_(claudeKey, freeKey, image, hints) {
     unusableMsg: 'Claude가 가격을 읽지 못했어요',
   });
   var merged = tagMerge(out.results);
+  if (merged) {
+    var tk = kindApply(merged, kinds);
+    merged.kind = tk.kind;
+    merged.kindNew = tk.kindNew;
+    merged.kindUnit = tk.kindUnit;
+  }
   return { merged: merged, unit: tagUnit(merged), results: out.results, engine: out.engine };
 }
 

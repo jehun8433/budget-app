@@ -80,5 +80,23 @@ export function ocrMerge(results: import('../src/types').OcrModelResult[], h: im
 export function tagUnit(v: import('../src/types').PriceTagValue | null): import('../src/types').PriceTagUnit | null;
 export function ocrSchema(h: import('../src/types').OcrHints): object;
 export function memoToItems(memo: string, amount: number | null): import('../src/types').ItemDraft[];
+export const KIND_UNITS: string[];
+export function kindSeed(): import('../src/types').Kind[];
+export function kindNorm(s: string): string;
+export function kindResolve(name: string, kinds: import('../src/types').Kind[]): import('../src/types').Kind | null;
+export function kindGuess(text: string, kinds: import('../src/types').Kind[]): import('../src/types').Kind | null;
+export function kindBase(unit: string): 'ml' | 'g' | '개';
+export function itemPer(it: { amount: number | null; unit: string; size: number | null; qty?: number; pack?: number }, unit: string): number | null;
+export function tagPer(v: import('../src/types').PriceTagValue, unit: string): number | null;
+export function kindPerLabel(unit: string): string;
+export interface KindStats {
+  n: number;
+  min: { per: number; item: import('../src/types').ItemRecord };
+  last: { per: number; item: import('../src/types').ItemRecord };
+  median: number;
+  good: number | null;
+}
+export function kindStats(items: import('../src/types').ItemRecord[], kind: string, unit: string, today: string): KindStats | null;
+export function kindJudge(per: number | null, st: KindStats | null): { pct: number; good: boolean; cheapest: boolean } | null;
 export function itemsPick<T extends { link: string; entry: string }>(all: T[], id: string, key: string): T[];
 export function itemsEntryKey(e: { date: string; amount: number | null; memo: string }): string;

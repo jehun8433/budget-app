@@ -129,6 +129,7 @@ class Range {
 function loadScript(sheets, props = {}, net = { up: true }) {
   const logic = fs.readFileSync(path.join(__dirname, '../sheet/sheet-logic.js'), 'utf8');
   const cache = {};
+  const lockState = { held: false };
   const ss = {
     sheets,
     getSheets: () => ss.sheets,
@@ -158,7 +159,7 @@ function loadScript(sheets, props = {}, net = { up: true }) {
       },
       fetchAll: (reqs) => reqs.map((r) => ctx.UrlFetchApp.fetch(r.url, r)),
     },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
+    LockService: { getScriptLock: () => ({ waitLock() { if (lockState.held) throw new Error('잠금 안에서 다시 잠금'); lockState.held = true; }, releaseLock() { lockState.held = false; }, hasLock: () => lockState.held }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
     Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, getUuid: () => Math.random().toString(16).slice(2) + '-0000-4000-8000-' + Date.now().toString(16) },
     module: undefined,
