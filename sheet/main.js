@@ -26,6 +26,7 @@ function handlePost_(e) {
     if (body.action === 'data') return { data: loadData_(null, true) };
     if (String(body.action || '').indexOf('ocr.') === 0) return { result: ocrAction_(body) }; // 시트는 건드리지 않음
     if (body.action === 'items.add') return { result: itemsAdd_(body.rows) }; // 앱 전용 '품목기록' 탭에 덧붙이기만
+    if (String(body.action || '').indexOf('items.') === 0) return { result: itemsAction_(body) }; // 품목기록 탭 + 지출 줄의 안 보이는 꼬리표만
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -253,7 +254,8 @@ function workbook_() {
 
 /* ===== 품목기록 탭 (가격표·영수증 품목. 앱 전용, 아래에 덧붙이기만) ===== */
 var ITEMS_SHEET = '품목기록';
-var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결'];
+var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결', '지출'];
+var ITEM_TAG = 'bi'; // 지출 줄에 붙이는 안 보이는 꼬리표(개발자 메타데이터) 이름
 
 function itemsSheet_() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -262,12 +264,15 @@ function itemsSheet_() {
     sh = ss.insertSheet(ITEMS_SHEET);
     sh.getRange(1, 1, 1, ITEMS_COLS.length).setValues([ITEMS_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
     sh.setFrozenRows(1);
+  } else if (String(sh.getRange(1, ITEMS_COLS.length).getValue()) !== ITEMS_COLS[ITEMS_COLS.length - 1]) {
+    // 예전에 만든 탭: 맨 끝 제목만 덧붙임
+    sh.getRange(1, ITEMS_COLS.length).setValue(ITEMS_COLS[ITEMS_COLS.length - 1]).setFontWeight('bold').setBackground('#EEF2FF');
   }
   return sh;
 }
 
 /** rows: [{date, store, name, baseName, brand, size, unit, pack, qty, amount, promo, perPack, per, perLabel, source, who, link}] */
-function itemsAdd_(rows) {
+function itemsAdd_(rows, locked) {
   rows = (rows || []).slice(0, 200);
   if (!rows.length) return { added: 0 };
   var clean = function (v) {
@@ -281,19 +286,169 @@ function itemsAdd_(rows) {
   var vals = rows.map(function (r) {
     return [
       r.date, r.store, r.name, r.baseName, r.brand, r.size, r.unit, r.pack, r.qty, r.amount, r.promo, r.perPack,
-      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link,
+      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link, r.entry,
     ].map(clean);
   });
-  var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  var lock = locked ? null : LockService.getScriptLock();
+  if (lock) lock.waitLock(20000);
   try {
     var sh = itemsSheet_();
     var start = Math.max(sh.getLastRow(), 1) + 1;
     sh.getRange(start, 1, vals.length, ITEMS_COLS.length).setValues(vals);
   } finally {
-    lock.releaseLock();
+    if (lock) lock.releaseLock();
   }
   return { added: vals.length };
+}
+
+/* ----- 지출 ↔ 품목 연결 -----
+ * 지출 줄에 칸 값은 그대로 두고, 줄에 '안 보이는 꼬리표'(개발자 메타데이터 bi=아이디)를 붙여요.
+ * 품목기록 탭의 '연결' 칸에 같은 아이디, '지출' 칸에 '날짜|금액|내용'을 적어서
+ * 꼬리표가 없거나 어긋나면 내용으로 다시 찾아요.
+ */
+function rowTagFind_(sh, row) {
+  try {
+    var list = sh.getRange(row + ':' + row).getDeveloperMetadata();
+    for (var i = 0; i < list.length; i++) if (list[i].getKey() === ITEM_TAG) return list[i].getValue();
+  } catch (err) {}
+  return '';
+}
+function rowTagAdd_(sh, row, id) {
+  try {
+    sh.getRange(row + ':' + row)
+      .getDeveloperMetadata()
+      .forEach(function (md) {
+        if (md.getKey() === ITEM_TAG) md.remove(); // 어긋난 예전 꼬리표는 떼고
+      });
+    sh.getRange(row + ':' + row).addDeveloperMetadata(ITEM_TAG, id);
+    return true;
+  } catch (err) {
+    return false; // 한도 등으로 못 붙이면 내용으로 찾기만
+  }
+}
+/** 앱이 지출 칸을 아래로 밀거나(+n) 당길 때(-1) 꼬리표도 같이 옮김. 실패해도 지출 쓰기는 계속 */
+function rowTagsShift_(sh, from, delta, removeRow) {
+  try {
+    var list = sh.createDeveloperMetadataFinder().withKey(ITEM_TAG).find();
+    list.forEach(function (md) {
+      var loc = md.getLocation().getRow();
+      if (!loc) return;
+      var r = loc.getRow();
+      if (removeRow && r === removeRow) return md.remove();
+      if (r >= from) md.moveToRow(sh.getRange(r + delta + ':' + (r + delta)));
+    });
+  } catch (err) {}
+}
+
+function itemsAll_() {
+  var sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ITEMS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return [];
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, ITEMS_COLS.length).getValues();
+  var tz = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  return vals.map(function (v, i) {
+    var num = function (x) {
+      return x === '' || x === null || isNaN(Number(x)) ? null : Number(x);
+    };
+    return {
+      r: i + 2,
+      date: v[0] instanceof Date ? Utilities.formatDate(v[0], tz, 'yyyy-MM-dd') : String(v[0]),
+      store: String(v[1]),
+      name: String(v[2]),
+      baseName: String(v[3]),
+      brand: String(v[4]),
+      size: num(v[5]),
+      unit: String(v[6] || '개'),
+      pack: num(v[7]) || 1,
+      qty: num(v[8]) || 1,
+      amount: num(v[9]),
+      promo: String(v[10]),
+      source: String(v[13]),
+      who: String(v[14]),
+      link: String(v[15]),
+      entry: String(v[16]),
+    };
+  });
+}
+
+/** 이 지출의 품목: 꼬리표 → 없거나 어긋나면 '날짜|금액|내용'이 같은 것 */
+function itemsForRow_(ctx, body) {
+  var tab = ledgerTabByName(ctx.tabs, body.sheet);
+  var key = itemsEntryKey(body.entry || {});
+  var id = rowTagFind_(tab.sheet, body.row);
+  var all = itemsAll_();
+  var mine = id
+    ? all.filter(function (it) {
+        return it.link === id;
+      })
+    : [];
+  if (mine.length && !itemsKeyClose(mine[0].entry, key)) mine = []; // 꼬리표가 다른 지출로 밀려난 경우
+  if (!mine.length)
+    mine = all.filter(function (it) {
+      return it.entry && it.entry === key;
+    });
+  return { items: mine, tagged: !!id };
+}
+
+function itemsAction_(body) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var ctx = context_();
+    switch (body.action) {
+      case 'items.forRow':
+        return itemsForRow_(ctx, body);
+      case 'items.attach': {
+        // 지출 줄이 그대로인지 확인 → 꼬리표(없으면 새로) → 품목기록 탭에 덧붙이기
+        var tab = ledgerTabByName(ctx.tabs, body.sheet);
+        ledgerCheck(tab.adapter, body.row, body.expect);
+        var key = itemsEntryKey(body.entry || {});
+        var id = rowTagFind_(tab.sheet, body.row);
+        if (id) {
+          var prev = itemsAll_().filter(function (it) {
+            return it.link === id;
+          });
+          if (prev.length && !itemsKeyClose(prev[0].entry, key)) id = ''; // 어긋난 꼬리표는 쓰지 않음
+        }
+        if (!id) {
+          id = 'i' + Utilities.getUuid().replace(/-/g, '').slice(0, 7);
+          rowTagAdd_(tab.sheet, body.row, id);
+        }
+        itemsAdd_(
+          (body.rows || []).map(function (r) {
+            r.link = id;
+            r.entry = key;
+            return r;
+          }),
+          true,
+        );
+        return itemsForRow_(ctx, body);
+      }
+      case 'items.update':
+      case 'items.delete': {
+        var sh = itemsSheet_();
+        var cur = itemsAll_().filter(function (it) {
+          return it.r === body.r;
+        })[0];
+        var ex = body.expect || {};
+        if (!cur || cur.name !== ex.name || String(cur.amount) !== String(ex.amount)) throw new Error('그 사이 품목기록이 바뀌었어요. 새로고침 후 다시 해 주세요.');
+        if (body.action === 'items.delete') sh.deleteRow(body.r);
+        else {
+          var f = body.fields || {};
+          var clean = function (v) {
+            v = v === null || v === undefined ? '' : v;
+            return typeof v === 'string' && /^[=+\-@]/.test(v) ? "'" + v.slice(0, 200) : typeof v === 'string' ? v.slice(0, 200) : v;
+          };
+          sh.getRange(body.r, 3, 1, 3).setValues([[clean(f.name), clean(f.baseName || f.name), clean(f.brand)]]);
+          sh.getRange(body.r, 6, 1, 5).setValues([[clean(f.size), clean(f.unit), clean(f.pack || 1), clean(f.qty || 1), clean(f.amount)]]);
+        }
+        return itemsForRow_(ctx, body);
+      }
+      default:
+        throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
+    }
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ===== 자산기록 탭 (총자금 추이) ===== */
@@ -546,9 +701,11 @@ function adapter_(ss, sh, hdr, year) {
     insertRows: function (before, count) {
       // 지출 표 열만 아래로 밀기 (같은 줄의 다른 표는 건드리지 않음)
       sh.getRange(before, C, count, W).insertCells(SpreadsheetApp.Dimension.ROWS);
+      rowTagsShift_(sh, before, count);
     },
     deleteRow: function (row) {
       sh.getRange(row, C, 1, W).deleteCells(SpreadsheetApp.Dimension.ROWS);
+      rowTagsShift_(sh, row + 1, -1, row);
     },
     copyFormat: function (from, to, count) {
       sh.getRange(from, C, count, W).copyTo(sh.getRange(to, C, count, W), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
@@ -631,6 +788,8 @@ function ocrAction_(body) {
       return ocrStatus_();
     case 'ocr.receipt':
       return ocrReceipt_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image, body.hints || {});
+    case 'ocr.items':
+      return ocrItems_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image);
     case 'ocr.priceTag':
       return ocrPriceTag_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image, body.hints || {});
     default:
@@ -882,6 +1041,26 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
 }
 
 /** 가격표: 상품·용량·가격·행사를 읽고 단가 계산 (시트는 건드리지 않음) */
+function ocrItems_(claudeKey, freeKey, image) {
+  var out = ocrRun_(claudeKey, freeKey, image, {
+    prompt: itemsPrompt(),
+    schema: itemsSchema(),
+    parse: itemsParse,
+    need: 1,
+    noCount: true, // 품목 읽기는 하루 횟수에 넣지 않음
+    usable: function (results) {
+      return results.some(function (r) {
+        return r.ok && r.value && r.value.items.length;
+      });
+    },
+    unusableMsg: 'Claude가 품목을 찾지 못했어요',
+  });
+  var best = out.results.filter(function (r) {
+    return r.ok && r.value && r.value.items.length;
+  })[0];
+  return { items: best ? best.value.items : [], results: out.results, engine: out.engine };
+}
+
 function ocrPriceTag_(claudeKey, freeKey, image, hints) {
   var out = ocrRun_(claudeKey, freeKey, image, {
     prompt: tagPrompt(hints),
@@ -905,7 +1084,7 @@ function ocrRun_(claudeKey, freeKey, image, spec) {
   if (!claudeKey && !freeKey) throw codeError_('OCR_NO_KEY', '사진 인식을 쓰려면 Claude나 OpenRouter 키를 먼저 등록해 주세요');
   image = String(image || '');
   if (!image || image.length > 6000000) throw codeError_('OCR_BAD_IMAGE', '사진이 없거나 너무 커요');
-  ocrCount_();
+  if (!spec.noCount) ocrCount_();
   var prompt = spec.prompt;
   var free = [];
   if (freeKey) {

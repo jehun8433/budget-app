@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
 import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
-import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, ItemRow, PriceTagResponse, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
+import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, ItemDraft, ItemRecord, ItemRow, ItemsRef, PriceTagResponse, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -26,6 +26,11 @@ export interface Backend {
   ocrReceipt(image: string, hints: OcrHints): Promise<OcrResponse>; // image: JPEG base64
   ocrPriceTag(image: string): Promise<PriceTagResponse>;
   itemsAdd(rows: ItemRow[]): Promise<{ added: number }>; // 앱 전용 '품목기록' 탭에 덧붙이기
+  ocrItems(image: string): Promise<{ items: ItemDraft[]; results: { model: string; ok: boolean; error?: string }[] }>;
+  itemsForRow(ref: ItemsRef): Promise<{ items: ItemRecord[] }>;
+  itemsAttach(ref: ItemsRef, rows: Partial<ItemRow>[]): Promise<{ items: ItemRecord[] }>;
+  itemsUpdate(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }, fields: ItemDraft): Promise<{ items: ItemRecord[] }>;
+  itemsDelete(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }): Promise<{ items: ItemRecord[] }>;
 }
 
 export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | 'NO_YEAR_TAB' | 'OCR_NO_KEY' | 'OCR_BAD_KEY' | 'OCR_BAD_IMAGE' | 'OCR_LIMIT' | '';
@@ -99,6 +104,11 @@ export function sheetBackend(url: string, pin: string): Backend {
     ocrReceipt: async (image, hints) => (await post({ action: 'ocr.receipt', image, hints })).result,
     ocrPriceTag: async (image) => (await post({ action: 'ocr.priceTag', image, hints: {} })).result,
     itemsAdd: async (rows) => (await post({ action: 'items.add', rows })).result,
+    ocrItems: async (image) => (await post({ action: 'ocr.items', image })).result,
+    itemsForRow: async (ref) => (await post({ action: 'items.forRow', ...ref })).result,
+    itemsAttach: async (ref, rows) => (await post({ action: 'items.attach', ...ref, rows })).result,
+    itemsUpdate: async (ref, r, expect, fields) => (await post({ action: 'items.update', ...ref, r, expect, fields })).result,
+    itemsDelete: async (ref, r, expect) => (await post({ action: 'items.delete', ...ref, r, expect })).result,
   };
 }
 
@@ -234,6 +244,8 @@ export function demoBackend(): Backend {
     return { results, merged: core.ocrMerge(results, hints), engine: 'claude' as const };
   };
   let demoTag = 0;
+  const demoItems: ItemRecord[] = [];
+  let demoItemNo = 2;
   const demoStatus = { hasKey: true, claude: true, openrouter: true, models: ['claude-haiku-5-5 (체험)', 'google/gemma (체험)'], usedToday: 0, dailyLimit: 30 };
   return {
     kind: 'demo',
@@ -252,6 +264,34 @@ export function demoBackend(): Backend {
       return { merged: v, unit: core.tagUnit(v), results: [{ model: 'claude-haiku-5-5 (체험)', ok: true, ms: 1200, provider: 'claude' as const }], engine: 'claude' as const };
     },
     itemsAdd: async (rows) => ({ added: rows.length }),
+    // 체험: 품목은 이 기기 메모리에만 (지출의 '날짜|금액|내용'으로 묶음)
+    ocrItems: async () => {
+      await new Promise((r) => setTimeout(r, 1200));
+      return {
+        items: [
+          { name: '다우니 섬유유연제 2.6L', baseName: '다우니 섬유유연제', brand: '다우니', size: 2600, unit: 'ml' as const, qty: 1, amount: 12900 },
+          { name: '서울우유 1L', baseName: '서울우유 흰우유', brand: '서울우유', size: 1000, unit: 'ml' as const, qty: 2, amount: 5960 },
+          { name: '신라면 5입', baseName: '신라면', brand: '농심', size: null, unit: '개' as const, qty: 1, amount: 4480 },
+        ],
+        results: [{ model: 'claude-haiku-5-5 (체험)', ok: true }],
+      };
+    },
+    itemsForRow: async (ref) => ({ items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) }),
+    itemsAttach: async (ref, rows) => {
+      const entry = core.itemsEntryKey(ref.entry);
+      rows.forEach((x) => demoItems.push({ ...(x as ItemRecord), r: demoItemNo++, pack: 1, promo: '', link: 'demo', entry }));
+      return { items: demoItems.filter((x) => x.entry === entry) };
+    },
+    itemsUpdate: async (ref, r, _expect, fields) => {
+      const i = demoItems.findIndex((x) => x.r === r);
+      if (i >= 0) demoItems[i] = { ...demoItems[i], ...fields };
+      return { items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) };
+    },
+    itemsDelete: async (ref, r) => {
+      const i = demoItems.findIndex((x) => x.r === r);
+      if (i >= 0) demoItems.splice(i, 1);
+      return { items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) };
+    },
     load: async () => data(),
     add: (e) => wrap(() => run({ action: 'add', entry: e })),
     update: (row, expect, fields, sheet) => wrap(() => run({ action: 'update', row, expect, fields, sheet })),

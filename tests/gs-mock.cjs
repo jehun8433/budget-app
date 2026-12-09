@@ -12,6 +12,25 @@ class Sheet {
     this.grid = grid; // grid[r-1][c-1]
     this.maxRows = 1000;
     this.formulas = {}; // 'r,c' → '=...'
+    this.meta = []; // 개발자 메타데이터 (줄에 붙은 꼬리표) {key, value, row}
+  }
+  mdObj(m) {
+    const list = this.meta;
+    return {
+      getKey: () => m.key,
+      getValue: () => m.value,
+      getLocation: () => ({ getRow: () => ({ getRow: () => m.row }) }),
+      moveToRow: (range) => { m.row = range.r; },
+      remove: () => { list.splice(list.indexOf(m), 1); },
+    };
+  }
+  createDeveloperMetadataFinder() {
+    return { withKey: (k) => ({ find: () => this.meta.filter((m) => m.key === k).map((m) => this.mdObj(m)) }) };
+  }
+  deleteRow(r) {
+    this.grid.splice(r - 1, 1);
+    this.meta = this.meta.filter((m) => m.row !== r);
+    this.meta.forEach((m) => { if (m.row > r) m.row--; });
   }
   get(r, c) {
     return (this.grid[r - 1] || [])[c - 1] ?? '';
@@ -38,7 +57,16 @@ class Sheet {
   getMaxRows() { return this.maxRows; }
   insertRowsAfter(_after, n) { this.maxRows += n; }
   setFrozenRows() {}
-  getRange(r, c, nr = 1, nc = 1) { return new Range(this, r, c, nr, nc); }
+  getRange(r, c, nr = 1, nc = 1) {
+    if (typeof r === 'string') {
+      const m = r.match(/^(\d+):(\d+)$/);
+      if (!m || m[1] !== m[2]) throw new Error('mock: 한 줄 전체만 ' + r);
+      const range = new Range(this, Number(m[1]), 1, 1, 26);
+      range.wholeRow = true;
+      return range;
+    }
+    return new Range(this, r, c, nr, nc);
+  }
   column(c) { return Array.from({ length: this.getLastRow() }, (_, i) => this.get(i + 1, c)); }
 }
 
@@ -85,6 +113,14 @@ class Range {
     return this;
   }
   copyTo() { return this; }
+  addDeveloperMetadata(key, value) {
+    if (!this.wholeRow) throw new Error('mock: 줄 전체에만 꼬리표');
+    this.sh.meta.push({ key, value, row: this.r });
+    return this;
+  }
+  getDeveloperMetadata() {
+    return this.wholeRow ? this.sh.meta.filter((m) => m.row === this.r).map((m) => this.sh.mdObj(m)) : [];
+  }
   setFontWeight() { return this; }
   setBackground() { return this; }
   setFontColor() { return this; }
@@ -123,7 +159,7 @@ function loadScript(sheets, props = {}, net = { up: true }) {
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ text: t, setMimeType() { return this; } }) },
-    Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` },
+    Utilities: { formatDate: (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, getUuid: () => Math.random().toString(16).slice(2) + '-0000-4000-8000-' + Date.now().toString(16) },
     module: undefined,
   };
   sheets.forEach((s) => (s._ss = ss));

@@ -79,3 +79,5 @@ export function ocrParse(text: string): import('../src/types').OcrValue;
 export function ocrMerge(results: import('../src/types').OcrModelResult[], h: import('../src/types').OcrHints): import('../src/types').OcrMerged;
 export function tagUnit(v: import('../src/types').PriceTagValue | null): import('../src/types').PriceTagUnit | null;
 export function ocrSchema(h: import('../src/types').OcrHints): object;
+export function memoToItems(memo: string, amount: number | null): import('../src/types').ItemDraft[];
+export function itemsEntryKey(e: { date: string; amount: number | null; memo: string }): string;

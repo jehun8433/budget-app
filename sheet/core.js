@@ -1324,6 +1324,134 @@ function tagUnit(v) {
   };
 }
 
+/* ===== 품목 기록 (영수증·주문 내역 → 품목 목록) ===== */
+function itemsPrompt() {
+  return [
+    '영수증 또는 온라인 쇼핑 주문 내역(쿠팡·네이버 등) 화면입니다. 산 물건 목록을 아래 JSON 하나로만 답하세요. 설명이나 ``` 없이.',
+    '{"items":[{"name":"상품명 (적힌 그대로)","base_name":"브랜드+종류만 (용량·개수 빼고)","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","qty":산 개수,"amount":그 줄 금액}]}',
+    '규칙:',
+    '- 물건 줄만. 합계·부가세·포인트·배송비·쿠폰·할인 줄은 넣지 마세요.',
+    '- 용량은 ml·g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
+    '- qty는 산 개수(수량 칸), amount는 그 줄에 적힌 금액(수량×단가). 모르면 0.',
+    '- base_name 예: "다우니 섬유유연제", "서울우유 흰우유", "신라면".',
+    '- 글자가 안 보이면 지어내지 말고 그 품목은 빼세요.',
+  ].join('\n');
+}
+function itemsSchema() {
+  var str = { type: 'string' };
+  var int = { type: 'integer' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['items'],
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'base_name', 'brand', 'size', 'unit', 'qty', 'amount'],
+          properties: { name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, qty: int, amount: int },
+        },
+      },
+    },
+  };
+}
+function itemsParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  var list = (j.items || [])
+    .map(function (it) {
+      var unit = String(it.unit || '').trim().toLowerCase();
+      var size = Number(String(it.size === undefined || it.size === null ? '' : it.size).replace(/[^\d.]/g, '')) || null;
+      if (unit === 'l' || unit === 'kg') {
+        unit = unit === 'l' ? 'ml' : 'g';
+        size = size ? size * 1000 : size;
+      }
+      if (unit !== 'ml' && unit !== 'g') unit = '개';
+      return {
+        name: String(it.name || '').trim(),
+        baseName: String(it.base_name || it.name || '').trim(),
+        brand: String(it.brand || '').trim(),
+        size: unit === '개' ? null : size ? Math.round(size) : null,
+        unit: unit,
+        qty: ocrNum(it.qty) || 1,
+        amount: ocrNum(it.amount),
+      };
+    })
+    .filter(function (it) {
+      return it.name;
+    });
+  return { items: list };
+}
+
+/**
+ * 시트에 적어 둔 내용을 품목으로 나누기 (AI 없이).
+ * '로션150ml(20.4)+공청필터1개(15.3)' → 로션 150ml ×1 20,400 / 공청필터 ×1 15,300
+ * 괄호 숫자는 천 원 단위(20.4 → 20,400). 형식이 안 맞으면 내용 전체를 품목 하나로, 금액은 그 지출 금액.
+ */
+function memoToItems(memo, amount) {
+  var parts = String(memo || '')
+    .split(/\s*\+\s*/)
+    .map(function (x) {
+      return x.trim();
+    })
+    .filter(Boolean);
+  if (!parts.length) return [];
+  var items = parts.map(function (p) {
+    var amt = null;
+    var m = p.match(/\(\s*([\d.,]+)\s*\)\s*$/);
+    if (m) {
+      var n = Number(m[1].replace(/,/g, ''));
+      if (isFinite(n) && n > 0) amt = n < 1000 ? Math.round(n * 1000) : Math.round(n); // 20.4 → 20,400 / 15000 → 15,000
+      p = p.slice(0, m.index).trim();
+    }
+    var size = null, unit = '개', qty = 1;
+    var sm = p.match(/(\d+(?:\.\d+)?)\s*(ml|mL|ML|l|L|g|kg|KG|Kg)(?![a-zA-Z가-힣])/);
+    if (sm) {
+      var v = Number(sm[1]);
+      var u = sm[2].toLowerCase();
+      size = Math.round(u === 'l' || u === 'kg' ? v * 1000 : v);
+      unit = u === 'l' || u === 'ml' ? 'ml' : 'g';
+      p = (p.slice(0, sm.index) + ' ' + p.slice(sm.index + sm[0].length)).trim();
+    }
+    // 산 개수: '2개', '×2' (30롤·30구처럼 한 묶음 안의 개수는 이름에 그대로 둠)
+    var qm = p.match(/(?:[x×*]\s*(\d+)(?!\d)|(\d+)\s*(?:개|팩|병|봉|캔|EA|ea)(?![가-힣]))/);
+    if (qm) {
+      qty = Number(qm[1] || qm[2]) || 1;
+      p = (p.slice(0, qm.index) + ' ' + p.slice(qm.index + qm[0].length)).trim();
+    }
+    var name = p.replace(/\s+/g, ' ').trim() || parts[0];
+    return { name: name, baseName: name, brand: '', size: unit === '개' ? null : size, unit: unit, qty: qty, amount: amt };
+  });
+  // 금액이 빠진 품목이 하나뿐이면 나머지 금액을 채움 (품목 하나면 지출 금액 그대로)
+  var missing = items.filter(function (it) {
+    return it.amount === null;
+  });
+  if (amount && missing.length === 1) {
+    var rest = amount - items.reduce(function (s, it) {
+      return s + (it.amount || 0);
+    }, 0);
+    if (rest > 0) missing[0].amount = rest;
+  }
+  return items;
+}
+
+/** 지출과 품목을 잇는 글자: '2026-12-07|87400|이마트' */
+function itemsEntryKey(e) {
+  return [e.date || '', e.amount === null || e.amount === undefined ? '' : Number(e.amount), String(e.memo || '').trim()].join('|');
+}
+/** 꼬리표로 찾은 품목이 이 지출 것이 맞는지: 날짜·금액·내용 중 둘 이상 같아야 */
+function itemsKeyClose(a, b) {
+  var x = String(a || '').split('|'), y = String(b || '').split('|');
+  if (x.length < 3 || y.length < 3) return false;
+  var same = 0;
+  for (var i = 0; i < 3; i++) if (x[i] === y[i]) same++;
+  return same >= 2;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -1364,5 +1492,11 @@ if (typeof module !== 'undefined' && module.exports) {
     tagParse: tagParse,
     tagMerge: tagMerge,
     tagUnit: tagUnit,
+    itemsPrompt: itemsPrompt,
+    itemsSchema: itemsSchema,
+    itemsParse: itemsParse,
+    memoToItems: memoToItems,
+    itemsEntryKey: itemsEntryKey,
+    itemsKeyClose: itemsKeyClose,
   };
 }

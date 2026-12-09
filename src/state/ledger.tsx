@@ -37,7 +37,10 @@ interface Ledger {
   showToast: (msg: string) => void;
   /** 저장을 기다리지 않고 화면을 닫음: 뒤에서 시트에 쓰고, 실패하면 홈에 남겨 다시 시도 */
   outbox: Pending[];
-  saveLater: (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string }) => void;
+  saveLater: (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string; ask?: ItemsAsk }) => void;
+  /** 저장 뒤 '품목도 기록할까요?' (영수증 사진이 있으면 그 사진으로) */
+  itemsAsk: (ItemsAsk & { label: string }) | null;
+  setItemsAsk: (v: (ItemsAsk & { label: string }) | null) => void;
   retryPending: (id: number) => void;
   dropPending: (id: number) => void;
 }
@@ -50,9 +53,15 @@ export function useLedger(): Ledger {
   return v;
 }
 
+export interface ItemsAsk {
+  entry: NewEntry;
+  image?: string; // 영수증·주문 내역 사진 (JPEG base64)
+}
+
 export interface Pending {
   id: number;
   label: string;
+  ask?: ItemsAsk;
   entry?: NewEntry;
   ops?: BatchOp[];
   msg?: string;
@@ -286,6 +295,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   );
   // 뒤에서 저장하기
   const [outbox, setOutbox] = useState<Pending[]>([]);
+  const [itemsAsk, setItemsAsk] = useState<(ItemsAsk & { label: string }) | null>(null);
   const nextId = useRef(1);
   const runPending = useCallback(
     async (p: Pending) => {
@@ -294,6 +304,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
         if (p.entry) await add(p.entry);
         else await batch(p.ops ?? [], p.msg ?? '');
         setOutbox((o) => o.filter((x) => x.id !== p.id));
+        if (p.ask) setItemsAsk({ ...p.ask, label: p.label });
       } catch (e: any) {
         const msg = e?.message || '저장하지 못했어요';
         setOutbox((o) => o.map((x) => (x.id === p.id ? { ...x, error: msg } : x)));
@@ -303,7 +314,7 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
     [add, batch, showToast],
   );
   const saveLater = useCallback(
-    (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string }) => {
+    (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string; ask?: ItemsAsk }) => {
       const p: Pending = { id: nextId.current++, ...job };
       setOutbox((o) => [...o, p]);
       runPending(p);
@@ -390,9 +401,9 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Ledger>(
     () => ({
       ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear,
-      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending,
+      connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk, setItemsAsk,
     }),
-    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending],
+    [ready, config, backend, data, loading, syncing, error, blocker, monthIdx, month, setMonthIdx, refresh, add, update, remove, changeSettings, addRecord, updateRecord, deleteRecord, setAsset, batch, newYear, connect, startDemo, disconnect, submitPin, forgetPin, setMe, toast, showToast, outbox, saveLater, retryPending, dropPending, itemsAsk],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

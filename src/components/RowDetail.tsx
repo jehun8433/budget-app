@@ -8,6 +8,7 @@ import Pressy from '../ui/Pressy';
 import Button from '../ui/Button';
 import Sheet from '../ui/Sheet';
 import CategoryIcon from '../ui/CategoryIcon';
+import ItemsSection from './ItemsSection';
 import { useLedger } from '../state/ledger';
 import type { SheetRow } from '../types';
 import { formatDayLabel, formatWon } from '../utils';
@@ -16,7 +17,7 @@ import { colors, radius } from '../theme';
 const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
 
 /** 내역 상세: 보기만 하는 화면. '수정'을 눌러야 고치는 화면으로 */
-export default function RowDetail({ row, onEdit }: { row: SheetRow; onEdit: () => void }) {
+export default function RowDetail({ row, onEdit, autoItems }: { row: SheetRow; onEdit: () => void; autoItems?: boolean }) {
   const L = useLedger();
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,6 +81,7 @@ export default function RowDetail({ row, onEdit }: { row: SheetRow; onEdit: () =
         <Txt v="caption" color={colors.text3} align="center" style={{ marginTop: 12 }}>
           시트 위치: {where}
         </Txt>
+        <ItemsSection row={row} autoStart={autoItems} />
       </ScrollView>
 
       <View style={styles.bottom}>

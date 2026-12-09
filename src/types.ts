@@ -270,6 +270,7 @@ export interface PriceTagResponse {
 }
 /** 품목기록 탭 한 줄 */
 export interface ItemRow {
+  entry?: string; // 연결된 지출 '날짜|금액|내용'
   date: string;
   store: string;
   name: string;
@@ -284,7 +285,36 @@ export interface ItemRow {
   perPack: number | null;
   per: number | null;
   perLabel: string;
-  source: '가격표' | '영수증';
+  source: '가격표' | '영수증' | '내용' | '직접';
   who: string;
   link: string;
+}
+
+/** 품목 기록: 지출 하나에 딸린 산 물건 */
+export interface ItemDraft {
+  name: string;
+  baseName: string;
+  brand: string;
+  size: number | null; // 한 개 용량 (ml·g), 개수만이면 null
+  unit: 'ml' | 'g' | '개';
+  qty: number;
+  amount: number | null;
+}
+export interface ItemRecord extends ItemDraft {
+  r: number; // 품목기록 탭의 줄
+  date: string;
+  store: string;
+  pack: number;
+  promo: string;
+  source: string;
+  who: string;
+  link: string;
+  entry: string;
+}
+/** 지출 줄 가리키기 (꼬리표 + 내용 확인용) */
+export interface ItemsRef {
+  sheet?: string;
+  row: number;
+  expect: RowExpect;
+  entry: { date: string; amount: number | null; memo: string };
 }

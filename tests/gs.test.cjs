@@ -678,6 +678,100 @@ test('가격표 읽기: 두 무료 모델이 맞춘 숫자로 단가 계산, 시
   assert.equal(JSON.stringify([sh.grid, sh.formulas]), JSON.stringify(JSON.parse(before).slice(0, 2)), '가계부 탭은 그대로');
 });
 
+test('품목 기록: 지출 줄에 안 보이는 꼬리표 → 줄이 밀리거나 내용이 바뀌어도 찾기, 가계부 칸 값은 그대로', () => {
+  const core = require('../sheet/core.js');
+  // 내용에서 나누기
+  assert.deepEqual(
+    core.memoToItems('로션150ml(20.4)+공청필터1개(15.3)', 35700).map((i) => [i.name, i.size, i.unit, i.qty, i.amount]),
+    [['로션', 150, 'ml', 1, 20400], ['공청필터', null, '개', 1, 15300]],
+  );
+  assert.deepEqual(core.memoToItems('우유1L×2+계란30구(8.9)', 14000).map((i) => [i.name, i.size, i.qty, i.amount]), [['우유', 1000, 2, 5100], ['계란30구', null, 1, 8900]], '빠진 금액은 나머지로');
+  assert.deepEqual(core.memoToItems('쿠팡 휴지 30롤', 23900).map((i) => [i.name, i.qty, i.amount]), [['쿠팡 휴지 30롤', 1, 23900]]);
+
+  const sh = makeSheet();
+  const props = { PIN: '1234', ANTHROPIC_KEY: 'sk-ant-api03-good000000', OCR_DAILY_LIMIT: '1' };
+  const net = { up: true };
+  net.anthropic = (url, opts) => {
+    const body = JSON.parse(opts.payload);
+    assert.match(body.messages[0].content[1].text, /주문 내역/);
+    const items = [
+      { name: '다우니 2.6L', base_name: '다우니 섬유유연제', brand: '다우니', size: 2600, unit: 'ml', qty: 3, amount: 25800 },
+      { name: '서울우유 1L', base_name: '서울우유 흰우유', brand: '서울우유', size: 1000, unit: 'ml', qty: 2, amount: 5960 },
+    ];
+    return { code: 200, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ items }) }] } };
+  };
+  const env = loadScript([sh], props, net);
+  const p = (b) => env.post({ pin: '1234', ...b });
+  const rowOf = (d, memo) => d.months.flatMap((m) => m.rows).find((r) => r.memo === memo);
+  let data = p({ action: 'data' }).data;
+  let chicken = rowOf(data, '자담치킨(22)');
+  const ref = (r) => ({ sheet: r.sheet, row: r.row, expect: { major: r.major, minor: r.minor, memo: r.memo }, entry: { date: r.date, amount: r.amount, memo: r.memo } });
+
+  // 사진에서 품목 읽기: 시트 안 건드림, 하루 횟수에 안 들어감
+  let r = p({ action: 'ocr.items', image: 'abc' });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.items.length, 2);
+  assert.equal(r.result.items[0].qty, 3);
+  assert.ok(p({ action: 'ocr.items', image: 'abc' }).ok, '하루 1번 제한이어도 품목 읽기는 됨');
+
+  const before = JSON.stringify([sh.grid, sh.formulas]);
+  r = p({ action: 'items.attach', ...ref(chicken), rows: r.result.items.map((it) => ({ ...it, date: chicken.date, store: '자담치킨', source: '영수증', who: '민준' })) });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.items.length, 2);
+  assert.equal(JSON.stringify([sh.grid, sh.formulas]), before, '가계부 칸 값은 그대로');
+  assert.equal(sh.meta.length, 1, '꼬리표 하나');
+  assert.equal(sh.meta[0].row, chicken.row);
+  const it = env.ss.getSheetByName('품목기록');
+  assert.equal(it.get(1, 17), '지출');
+  assert.equal(it.get(2, 16), sh.meta[0].value);
+  assert.equal(it.get(2, 17), `${chicken.date}|22000|자담치킨(22)`);
+
+  // 앱이 위에 지출을 끼워 넣어 칸이 밀려도 꼬리표가 따라감
+  p({ action: 'add', entry: { date: '2026-12-01', major: '생활비', minor: '식비', memo: '떡', amount: 3000, payer: '민준', method: '국민' } });
+  data = p({ action: 'data' }).data;
+  chicken = rowOf(data, '자담치킨(22)');
+  assert.equal(sh.meta[0].row, chicken.row, '꼬리표가 밀린 줄을 따라감');
+  r = p({ action: 'items.forRow', ...ref(chicken) });
+  assert.equal(r.result.items.length, 2);
+  assert.ok(r.result.tagged);
+
+  // 시트에서 내용을 바꿔도(날짜·금액은 그대로) 꼬리표로 찾음
+  sh.set(chicken.row, K + 3, '자담치킨 반반');
+  data = p({ action: 'data' }).data;
+  chicken = rowOf(data, '자담치킨 반반');
+  assert.equal(p({ action: 'items.forRow', ...ref(chicken) }).result.items.length, 2);
+
+  // 꼬리표가 엉뚱한 줄로 가 있으면 믿지 않음 → 다른 지출에는 안 보이고, 원래 지출은 내용으로 다시 찾음
+  const pizza = rowOf(data, '피자(25)');
+  sh.meta[0].row = pizza.row;
+  assert.equal(p({ action: 'items.forRow', ...ref(pizza) }).result.items.length, 0, '어긋난 꼬리표는 무시');
+  sh.set(chicken.row, K + 3, '자담치킨(22)');
+  data = p({ action: 'data' }).data;
+  chicken = rowOf(data, '자담치킨(22)');
+  assert.equal(p({ action: 'items.forRow', ...ref(chicken) }).result.items.length, 2, '꼬리표 없어도 날짜·금액·내용으로');
+
+  // 품목 고치기·지우기 (그 사이 바뀌었으면 거절)
+  const first = p({ action: 'items.forRow', ...ref(chicken) }).result.items[0];
+  r = p({ action: 'items.update', ...ref(chicken), r: first.r, expect: { name: first.name, amount: first.amount }, fields: { ...first, qty: 4, amount: 34400 } });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.items[0].qty, 4);
+  assert.ok(!p({ action: 'items.delete', ...ref(chicken), r: first.r, expect: { name: first.name, amount: first.amount } }).ok, '그 사이 바뀌었으면 거절');
+  r = p({ action: 'items.delete', ...ref(chicken), r: first.r, expect: { name: first.name, amount: 34400 } });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.items.length, 1);
+
+  // 앱에서 지출을 지우면 그 줄의 꼬리표도 지우고, 아래 줄 꼬리표는 한 칸 위로
+  const tagged = rowOf(data, '피자(25)');
+  assert.equal(sh.meta[0].row, tagged.row);
+  const above = data.months.flatMap((m) => m.rows).find((x) => x.row === tagged.row - 1);
+  p({ action: 'delete', sheet: above.sheet, row: above.row, expect: { major: above.major, minor: above.minor, memo: above.memo } });
+  assert.equal(sh.meta[0].row, tagged.row - 1, '위 줄을 지우면 꼬리표도 한 칸 위로');
+  const pz = rowOf(p({ action: 'data' }).data, '피자(25)');
+  p({ action: 'delete', sheet: pz.sheet, row: pz.row, expect: { major: pz.major, minor: pz.minor, memo: pz.memo } });
+  assert.equal(sh.meta.length, 0, '지운 줄의 꼬리표는 사라짐');
+  assert.equal(it.getLastRow(), 2, '품목 기록은 남음');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));

@@ -61,6 +61,14 @@ export default function Home() {
   const warn = bs ? bs.lines.filter((l) => l.over || l.pace === 'fast').slice(0, 2) : [];
   const assets = data?.assets;
   const goal = assets?.current && assets?.target ? Math.min(1, assets.current / assets.target) : null;
+  // 방금 저장한 지출 → '품목도 기록할까요?' (그 줄을 찾아서 상세 화면으로)
+  const ask = L.itemsAsk;
+  const askRow = ask
+    ? data?.months
+        .flatMap((m) => m.rows)
+        .filter((r) => r.date === ask.entry.date && r.memo === ask.entry.memo && r.amount === ask.entry.amount && r.minor === ask.entry.minor)
+        .sort((x, y) => y.row - x.row)[0]
+    : undefined;
 
   return (
     <SafeAreaView style={styles.page} edges={['top']}>
@@ -105,6 +113,24 @@ export default function Home() {
             )}
           </View>
         ))}
+
+        {!!ask && !!askRow && (
+          <View style={styles.pending}>
+            <Txt v="label" weight="600" color={colors.text2} style={{ flex: 1 }} numberOfLines={2}>
+              {`'${ask.label}' 저장했어요 · 🧺 품목도 기록할까요?`}
+            </Txt>
+            <Pressy onPress={() => router.push(`/row/${encodeURIComponent(rowId(askRow))}?items=1`)} hitSlop={6} style={styles.pendingBtn}>
+              <Txt v="label" weight="700" color={colors.primary}>
+                기록하기
+              </Txt>
+            </Pressy>
+            <Pressy onPress={() => L.setItemsAsk(null)} hitSlop={6} style={styles.pendingBtn}>
+              <Txt v="label" weight="700" color={colors.text3}>
+                ✕
+              </Txt>
+            </Pressy>
+          </View>
+        )}
 
         {backend?.kind === 'demo' && (
           <Pressy onPress={() => router.push('/setup')} style={styles.demo} scale={0.98}>

@@ -15,6 +15,7 @@ import DeductSheet from './DeductSheet';
 import { ReceiptCard, ReceiptFail, ReceiptReading } from './ReceiptResult';
 import { LedgerError } from '../api';
 import { ocrHints, pickReceiptImage } from '../receipt';
+import { itemsWorthy } from '../items';
 import { walletForMethod, type Wallet } from '../wallet';
 import { useLedger } from '../state/ledger';
 import type { BatchOp, LedgerData, OcrResponse, SheetRow } from '../types';
@@ -113,6 +114,7 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
   const [deductFor, setDeductFor] = useState<Wallet | null>(null);
   const [methodTouchedInit] = useState(!!presetMethod);
   const [ocr, setOcr] = useState<OcrResponse | null>(null);
+  const [receiptImage, setReceiptImage] = useState<string | null>(null); // 저장 뒤 품목 읽기에 다시 씀
   const [reading, setReading] = useState(false);
   const [ocrFail, setOcrFail] = useState<OcrResponse | null>(null);
 
@@ -177,16 +179,19 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
     const msg = `${minor} 기록 · ${deductFor.label} 잔액에서 ${formatWon(amount)} 뺐어요`;
     if (mode === 'new') {
       // 새 내역은 기다리지 않고 닫기 (뒤에서 저장, 실패하면 홈에서 다시 시도)
-      L.saveLater({ label: memo.trim() || minor, ops, msg });
+      L.saveLater({ label: memo.trim() || minor, ops, msg, ask: askItems() });
       return close();
     }
     await L.batch(ops, msg);
     close();
   };
 
+  // 장보기처럼 품목이 있을 만한 분류만 저장 뒤 '품목도 기록할까요?'
+  const askItems = () => (itemsWorthy(major, minor) ? { entry: { date, major, minor, memo: memo.trim(), amount, payer, method }, image: receiptImage ?? undefined } : undefined);
+
   const saveNow = async (rethrow = false) => {
     if (mode === 'new') {
-      L.saveLater({ label: memo.trim() || minor, entry: { date, major, minor, memo: memo.trim(), amount, payer, method } });
+      L.saveLater({ label: memo.trim() || minor, entry: { date, major, minor, memo: memo.trim(), amount, payer, method }, ask: askItems() });
       return close();
     }
     setSaving(true);
@@ -244,6 +249,7 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
         setMethodTouched(true);
       } else if (m.minor) setMethod(guessMethod(data, who, m.minor));
       setOcr(res);
+      setReceiptImage(image);
       setStep('detail');
     } catch (e: any) {
       if (e instanceof LedgerError && e.code === 'OCR_NO_KEY') router.push('/ocr');
