@@ -77,4 +77,5 @@ export function ocrAddStats(stats: Record<string, number[]> | null, results: { m
 export function ocrPrompt(h: import('../src/types').OcrHints): string;
 export function ocrParse(text: string): import('../src/types').OcrValue;
 export function ocrMerge(results: import('../src/types').OcrModelResult[], h: import('../src/types').OcrHints): import('../src/types').OcrMerged;
+export function tagUnit(v: import('../src/types').PriceTagValue | null): import('../src/types').PriceTagUnit | null;
 export function ocrSchema(h: import('../src/types').OcrHints): object;

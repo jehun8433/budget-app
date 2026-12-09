@@ -1,7 +1,7 @@
 import * as core from '../sheet/core';
 import type { SheetAdapter } from '../sheet/core';
 import { demoRows, demoSettings, demoWorkbook } from './demoSheet';
-import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
+import type { BatchOp, LedgerData, NewEntry, OcrHints, OcrProvider, OcrResponse, OcrStatus, ItemRow, PriceTagResponse, RowExpect, RowFields, SaveResult, SettingsChange, TableKey } from './types';
 
 export interface SaveResponse {
   result: SaveResult;
@@ -24,6 +24,8 @@ export interface Backend {
   ocrStatus(): Promise<OcrStatus>;
   ocrSetKey(provider: OcrProvider, key: string): Promise<OcrStatus>; // 빈 문자열이면 키 지우기
   ocrReceipt(image: string, hints: OcrHints): Promise<OcrResponse>; // image: JPEG base64
+  ocrPriceTag(image: string): Promise<PriceTagResponse>;
+  itemsAdd(rows: ItemRow[]): Promise<{ added: number }>; // 앱 전용 '품목기록' 탭에 덧붙이기
 }
 
 export type ErrorCode = 'PIN_REQUIRED' | 'PIN_WRONG' | 'PIN_LOCKED' | 'PIN_NOT_SET' | 'OUTDATED' | 'NETWORK' | 'BAD_URL' | 'LOGIC_UNAVAILABLE' | 'NO_YEAR_TAB' | 'OCR_NO_KEY' | 'OCR_BAD_KEY' | 'OCR_BAD_IMAGE' | 'OCR_LIMIT' | '';
@@ -95,6 +97,8 @@ export function sheetBackend(url: string, pin: string): Backend {
     ocrStatus: async () => (await post({ action: 'ocr.status' })).result,
     ocrSetKey: async (provider, key) => (await post({ action: 'ocr.setKey', provider, key })).result,
     ocrReceipt: async (image, hints) => (await post({ action: 'ocr.receipt', image, hints })).result,
+    ocrPriceTag: async (image) => (await post({ action: 'ocr.priceTag', image, hints: {} })).result,
+    itemsAdd: async (rows) => (await post({ action: 'items.add', rows })).result,
   };
 }
 
@@ -229,12 +233,25 @@ export function demoBackend(): Backend {
     ];
     return { results, merged: core.ocrMerge(results, hints), engine: 'claude' as const };
   };
+  let demoTag = 0;
   const demoStatus = { hasKey: true, claude: true, openrouter: true, models: ['claude-haiku-5-5 (체험)', 'google/gemma (체험)'], usedToday: 0, dailyLimit: 30 };
   return {
     kind: 'demo',
     ocrStatus: async () => demoStatus,
     ocrSetKey: async () => demoStatus,
     ocrReceipt: (_image, hints) => demoOcr(hints),
+    ocrPriceTag: async () => {
+      await new Promise((r) => setTimeout(r, 1200));
+      // 체험: 찍을 때마다 다른 섬유유연제가 나오게
+      const pool = [
+        { name: '다우니 섬유유연제 2.6L', baseName: '다우니 섬유유연제', brand: '다우니', size: 2600, unit: 'ml' as const, pack: 1, price: 12900, promoPrice: null, promo: '2+1', store: '' },
+        { name: '피죤 섬유유연제 3.1L', baseName: '피죤 섬유유연제', brand: '피죤', size: 3100, unit: 'ml' as const, pack: 1, price: 9900, promoPrice: 8900, promo: '', store: '' },
+        { name: '샤프란 섬유유연제 1.8L×2', baseName: '샤프란 섬유유연제', brand: '샤프란', size: 1800, unit: 'ml' as const, pack: 2, price: 13800, promoPrice: null, promo: '1+1', store: '' },
+      ];
+      const v = { ...pool[demoTag++ % pool.length], check: false };
+      return { merged: v, unit: core.tagUnit(v), results: [{ model: 'claude-haiku-5-5 (체험)', ok: true, ms: 1200, provider: 'claude' as const }], engine: 'claude' as const };
+    },
+    itemsAdd: async (rows) => ({ added: rows.length }),
     load: async () => data(),
     add: (e) => wrap(() => run({ action: 'add', entry: e })),
     update: (row, expect, fields, sheet) => wrap(() => run({ action: 'update', row, expect, fields, sheet })),

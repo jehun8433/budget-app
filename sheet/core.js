@@ -1218,6 +1218,108 @@ function ocrMerge(results, h) {
   return out;
 }
 
+/* ===== 가격표 읽기 (마트에서 찍어서 단가 비교) ===== */
+
+function tagPrompt(h) {
+  return [
+    '한국 마트·가게의 가격표(또는 상품 포장) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
+    '{"name":"상품명 (가격표에 적힌 그대로)","base_name":"브랜드+종류만 (용량·개수·행사 빼고)","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","pack":한 묶음에 든 개수,"price":정가,"promo_price":할인 판매가,"promo":"행사","store":"가게 이름"}',
+    '규칙:',
+    '- 용량은 ml 또는 g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
+    '- "500ml×6", "6입"처럼 묶음이면 size는 한 개 용량(500), pack은 개수(6). 묶음이 아니면 pack 1.',
+    '- price는 표시된 판매가(한 묶음 기준). 할인가·행사가가 따로 크게 있으면 promo_price에, 없으면 0. 가격표의 "100ml당 ○원" 같은 단위가격 숫자는 price가 아님.',
+    '- promo: "1+1", "2+1" 같은 덤 행사면 그 글자 그대로. 없으면 "". (할인만 있으면 "")',
+    '- base_name 예: "다우니 섬유유연제", "서울우유 흰우유", "신라면".',
+    '- 가게 이름은 가격표에 있을 때만, 없으면 "". 모르는 글자는 지어내지 말고 "" 또는 0.',
+  ].join('\n');
+}
+
+function tagSchema() {
+  var str = { type: 'string' };
+  var int = { type: 'integer' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'base_name', 'brand', 'size', 'unit', 'pack', 'price', 'promo_price', 'promo', 'store'],
+    properties: { name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, pack: int, price: int, promo_price: int, promo: str, store: str },
+  };
+}
+
+function tagParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  var unit = String(j.unit || '').trim().toLowerCase();
+  var raw = Number(String(j.size === undefined || j.size === null ? '' : j.size).replace(/[^\d.]/g, ''));
+  var size = isFinite(raw) && raw > 0 ? raw : null;
+  if (unit === 'l' || unit === 'kg') {
+    unit = unit === 'l' ? 'ml' : 'g';
+    size = size ? size * 1000 : size;
+  }
+  if (size) size = Math.round(size);
+  if (unit !== 'ml' && unit !== 'g') unit = '개';
+  var promo = String(j.promo || '').replace(/\s/g, '');
+  if (!/^\d+\+\d+$/.test(promo)) promo = '';
+  return {
+    name: String(j.name || '').trim(),
+    baseName: String(j.base_name || j.name || '').trim(),
+    brand: String(j.brand || '').trim(),
+    size: unit === '개' ? size || 1 : size,
+    unit: unit,
+    pack: ocrNum(j.pack) || 1,
+    price: ocrNum(j.price),
+    promoPrice: ocrNum(j.promo_price),
+    promo: promo,
+    store: String(j.store || '').trim(),
+  };
+}
+
+/** 여러 모델 결과 → 숫자(가격·용량·묶음·행사)가 가장 많이 겹치는 답 */
+function tagMerge(results) {
+  var vals = results
+    .filter(function (r) {
+      return r.ok && r.value && r.value.price;
+    })
+    .map(function (r) {
+      return r.value;
+    });
+  if (!vals.length) return null;
+  var key = function (v) {
+    return [v.price, v.promoPrice || 0, v.size, v.unit, v.pack, v.promo].join('|');
+  };
+  var count = {};
+  vals.forEach(function (v) {
+    count[key(v)] = (count[key(v)] || 0) + 1;
+  });
+  var best = vals.slice().sort(function (x, y) {
+    return count[key(y)] - count[key(x)] || x.name.length - y.name.length;
+  })[0];
+  var out = JSON.parse(JSON.stringify(best));
+  out.check = count[key(best)] < 2; // 두 AI가 같은 숫자를 읽지 못했으면 확인 필요
+  return out;
+}
+
+/** 실제로 내는 돈 기준 단가: 행사(N+M)·할인·묶음을 반영해 개당, 100ml/100g당(개는 1개당) */
+function tagUnit(v) {
+  if (!v || !v.price) return null;
+  var base = v.promoPrice && v.promoPrice < v.price ? v.promoPrice : v.price;
+  var m = String(v.promo || '').match(/^(\d+)\+(\d+)$/);
+  var pay = m ? Number(m[1]) : 1;
+  var get = m ? Number(m[1]) + Number(m[2]) : 1;
+  var perPack = (base * pay) / get; // 한 묶음(한 상품)에 실제로 드는 돈
+  var pack = v.pack || 1;
+  var amount = v.unit === '개' ? pack : (v.size || 0) * pack;
+  var per = amount ? (v.unit === '개' ? perPack / amount : (perPack / amount) * 100) : null;
+  return {
+    pay: base * pay, // 행사를 받으려면 내는 돈
+    get: get, // 그때 받는 상품 수
+    perPack: Math.round(perPack),
+    per: per === null ? null : Math.round(per * 10) / 10,
+    perLabel: v.unit === '개' ? '1개당' : '100' + v.unit + '당',
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -1253,5 +1355,10 @@ if (typeof module !== 'undefined' && module.exports) {
     ocrParse: ocrParse,
     ocrMerge: ocrMerge,
     ocrSchema: ocrSchema,
+    tagPrompt: tagPrompt,
+    tagSchema: tagSchema,
+    tagParse: tagParse,
+    tagMerge: tagMerge,
+    tagUnit: tagUnit,
   };
 }

@@ -16,6 +16,7 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="entry" options={{ presentation: 'modal' }} />
             <Stack.Screen name="row/[row]" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="price" options={{ presentation: 'modal' }} />
             <Stack.Screen name="setup" options={{ presentation: 'modal' }} />
           </Stack>
           <Toast />

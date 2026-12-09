@@ -1219,6 +1219,108 @@ function ocrMerge(results, h) {
   return out;
 }
 
+/* ===== 가격표 읽기 (마트에서 찍어서 단가 비교) ===== */
+
+function tagPrompt(h) {
+  return [
+    '한국 마트·가게의 가격표(또는 상품 포장) 사진입니다. 아래 JSON 하나만 답하세요. 설명이나 ``` 없이 JSON만.',
+    '{"name":"상품명 (가격표에 적힌 그대로)","base_name":"브랜드+종류만 (용량·개수·행사 빼고)","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","pack":한 묶음에 든 개수,"price":정가,"promo_price":할인 판매가,"promo":"행사","store":"가게 이름"}',
+    '규칙:',
+    '- 용량은 ml 또는 g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
+    '- "500ml×6", "6입"처럼 묶음이면 size는 한 개 용량(500), pack은 개수(6). 묶음이 아니면 pack 1.',
+    '- price는 표시된 판매가(한 묶음 기준). 할인가·행사가가 따로 크게 있으면 promo_price에, 없으면 0. 가격표의 "100ml당 ○원" 같은 단위가격 숫자는 price가 아님.',
+    '- promo: "1+1", "2+1" 같은 덤 행사면 그 글자 그대로. 없으면 "". (할인만 있으면 "")',
+    '- base_name 예: "다우니 섬유유연제", "서울우유 흰우유", "신라면".',
+    '- 가게 이름은 가격표에 있을 때만, 없으면 "". 모르는 글자는 지어내지 말고 "" 또는 0.',
+  ].join('\n');
+}
+
+function tagSchema() {
+  var str = { type: 'string' };
+  var int = { type: 'integer' };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    required: ['name', 'base_name', 'brand', 'size', 'unit', 'pack', 'price', 'promo_price', 'promo', 'store'],
+    properties: { name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, pack: int, price: int, promo_price: int, promo: str, store: str },
+  };
+}
+
+function tagParse(text) {
+  var s = String(text || '');
+  var a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b <= a) throw new Error('결과에 JSON이 없어요');
+  var j = JSON.parse(s.slice(a, b + 1));
+  var unit = String(j.unit || '').trim().toLowerCase();
+  var raw = Number(String(j.size === undefined || j.size === null ? '' : j.size).replace(/[^\d.]/g, ''));
+  var size = isFinite(raw) && raw > 0 ? raw : null;
+  if (unit === 'l' || unit === 'kg') {
+    unit = unit === 'l' ? 'ml' : 'g';
+    size = size ? size * 1000 : size;
+  }
+  if (size) size = Math.round(size);
+  if (unit !== 'ml' && unit !== 'g') unit = '개';
+  var promo = String(j.promo || '').replace(/\s/g, '');
+  if (!/^\d+\+\d+$/.test(promo)) promo = '';
+  return {
+    name: String(j.name || '').trim(),
+    baseName: String(j.base_name || j.name || '').trim(),
+    brand: String(j.brand || '').trim(),
+    size: unit === '개' ? size || 1 : size,
+    unit: unit,
+    pack: ocrNum(j.pack) || 1,
+    price: ocrNum(j.price),
+    promoPrice: ocrNum(j.promo_price),
+    promo: promo,
+    store: String(j.store || '').trim(),
+  };
+}
+
+/** 여러 모델 결과 → 숫자(가격·용량·묶음·행사)가 가장 많이 겹치는 답 */
+function tagMerge(results) {
+  var vals = results
+    .filter(function (r) {
+      return r.ok && r.value && r.value.price;
+    })
+    .map(function (r) {
+      return r.value;
+    });
+  if (!vals.length) return null;
+  var key = function (v) {
+    return [v.price, v.promoPrice || 0, v.size, v.unit, v.pack, v.promo].join('|');
+  };
+  var count = {};
+  vals.forEach(function (v) {
+    count[key(v)] = (count[key(v)] || 0) + 1;
+  });
+  var best = vals.slice().sort(function (x, y) {
+    return count[key(y)] - count[key(x)] || x.name.length - y.name.length;
+  })[0];
+  var out = JSON.parse(JSON.stringify(best));
+  out.check = count[key(best)] < 2; // 두 AI가 같은 숫자를 읽지 못했으면 확인 필요
+  return out;
+}
+
+/** 실제로 내는 돈 기준 단가: 행사(N+M)·할인·묶음을 반영해 개당, 100ml/100g당(개는 1개당) */
+function tagUnit(v) {
+  if (!v || !v.price) return null;
+  var base = v.promoPrice && v.promoPrice < v.price ? v.promoPrice : v.price;
+  var m = String(v.promo || '').match(/^(\d+)\+(\d+)$/);
+  var pay = m ? Number(m[1]) : 1;
+  var get = m ? Number(m[1]) + Number(m[2]) : 1;
+  var perPack = (base * pay) / get; // 한 묶음(한 상품)에 실제로 드는 돈
+  var pack = v.pack || 1;
+  var amount = v.unit === '개' ? pack : (v.size || 0) * pack;
+  var per = amount ? (v.unit === '개' ? perPack / amount : (perPack / amount) * 100) : null;
+  return {
+    pay: base * pay, // 행사를 받으려면 내는 돈
+    get: get, // 그때 받는 상품 수
+    perPack: Math.round(perPack),
+    per: per === null ? null : Math.round(per * 10) / 10,
+    perLabel: v.unit === '개' ? '1개당' : '100' + v.unit + '당',
+  };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     LEDGER_FIELDS: LEDGER_FIELDS,
@@ -1254,6 +1356,11 @@ if (typeof module !== 'undefined' && module.exports) {
     ocrParse: ocrParse,
     ocrMerge: ocrMerge,
     ocrSchema: ocrSchema,
+    tagPrompt: tagPrompt,
+    tagSchema: tagSchema,
+    tagParse: tagParse,
+    tagMerge: tagMerge,
+    tagUnit: tagUnit,
   };
 }
 
@@ -1284,6 +1391,7 @@ function handlePost_(e) {
     checkPin_(body.pin);
     if (body.action === 'data') return { data: loadData_(null, true) };
     if (String(body.action || '').indexOf('ocr.') === 0) return { result: ocrAction_(body) }; // 시트는 건드리지 않음
+    if (body.action === 'items.add') return { result: itemsAdd_(body.rows) }; // 앱 전용 '품목기록' 탭에 덧붙이기만
     var lock = LockService.getScriptLock();
     lock.waitLock(20000);
     try {
@@ -1507,6 +1615,51 @@ function workbook_() {
       delete cache[name];
     },
   };
+}
+
+/* ===== 품목기록 탭 (가격표·영수증 품목. 앱 전용, 아래에 덧붙이기만) ===== */
+var ITEMS_SHEET = '품목기록';
+var ITEMS_COLS = ['날짜', '가게', '상품명', '기준 이름', '브랜드', '용량', '단위', '묶음', '수량', '금액', '행사', '실제 개당', '단위가격', '출처', '입력자', '연결'];
+
+function itemsSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ss.getSheetByName(ITEMS_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(ITEMS_SHEET);
+    sh.getRange(1, 1, 1, ITEMS_COLS.length).setValues([ITEMS_COLS]).setFontWeight('bold').setBackground('#EEF2FF');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/** rows: [{date, store, name, baseName, brand, size, unit, pack, qty, amount, promo, perPack, per, perLabel, source, who, link}] */
+function itemsAdd_(rows) {
+  rows = (rows || []).slice(0, 200);
+  if (!rows.length) return { added: 0 };
+  var clean = function (v) {
+    if (v === null || v === undefined) return '';
+    if (typeof v === 'string') {
+      v = v.slice(0, 200);
+      if (/^[=+\-@]/.test(v)) v = "'" + v; // 수식으로 들어가지 않게
+    }
+    return v;
+  };
+  var vals = rows.map(function (r) {
+    return [
+      r.date, r.store, r.name, r.baseName, r.brand, r.size, r.unit, r.pack, r.qty, r.amount, r.promo, r.perPack,
+      r.per ? r.per + '원/' + String(r.perLabel || '').replace(/당$/, '') : '', r.source, r.who, r.link,
+    ].map(clean);
+  });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sh = itemsSheet_();
+    var start = Math.max(sh.getLastRow(), 1) + 1;
+    sh.getRange(start, 1, vals.length, ITEMS_COLS.length).setValues(vals);
+  } finally {
+    lock.releaseLock();
+  }
+  return { added: vals.length };
 }
 
 /* ===== 자산기록 탭 (총자금 추이) ===== */
@@ -1845,6 +1998,8 @@ function ocrAction_(body) {
       return ocrStatus_();
     case 'ocr.receipt':
       return ocrReceipt_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image, body.hints || {});
+    case 'ocr.priceTag':
+      return ocrPriceTag_(props.getProperty(OCR_KEYS.claude), props.getProperty(OCR_KEYS.openrouter), body.image, body.hints || {});
     default:
       throw codeError_('UNKNOWN_ACTION', '알 수 없는 요청이에요');
   }
@@ -1947,7 +2102,7 @@ function ocrRequest_(key, model, prompt, image) {
   };
 }
 
-function claudeRequest_(key, model, prompt, image, hints, effort) {
+function claudeRequest_(key, model, prompt, image, schema, effort) {
   return {
     url: CLAUDE_API + '/messages',
     method: 'post',
@@ -1957,7 +2112,7 @@ function claudeRequest_(key, model, prompt, image, hints, effort) {
     payload: JSON.stringify({
       model: model,
       max_tokens: 8000,
-      output_config: { effort: effort, format: { type: 'json_schema', schema: ocrSchema(hints) } },
+      output_config: { effort: effort, format: { type: 'json_schema', schema: schema } },
       messages: [
         {
           role: 'user',
@@ -2001,7 +2156,7 @@ function ocrFreeError_(code, json) {
   return (why ? why + ' · ' : '') + (raw || 'HTTP ' + code);
 }
 
-function ocrReadResponse_(model, res, ms) {
+function ocrReadResponse_(model, res, ms, parse) {
   var r = { model: model, ok: false, ms: ms };
   var code = res.getResponseCode();
   var json = ocrJson_(res);
@@ -2021,7 +2176,7 @@ function ocrReadResponse_(model, res, ms) {
   // 생각하는 모델은 답을 reasoning 쪽에만 남기기도 해요
   if (!content || String(content).indexOf('{') < 0) content = String(content || '') + '\n' + String((msg && msg.reasoning) || '');
   try {
-    r.value = ocrParse(content);
+    r.value = (parse || ocrParse)(content);
     r.ok = true;
   } catch (err) {
     var fin = json.choices && json.choices[0] && json.choices[0].finish_reason;
@@ -2030,7 +2185,7 @@ function ocrReadResponse_(model, res, ms) {
   return r;
 }
 
-function claudeReadResponse_(model, res, ms) {
+function claudeReadResponse_(model, res, ms, parse) {
   var r = { model: model, ok: false, ms: ms, provider: 'claude' };
   var code = res.getResponseCode();
   var json = ocrJson_(res);
@@ -2061,7 +2216,7 @@ function claudeReadResponse_(model, res, ms) {
     })
     .join('');
   try {
-    r.value = ocrParse(text);
+    r.value = (parse || ocrParse)(text);
     r.ok = true;
   } catch (err) {
     r.error = '결과를 읽지 못했어요';
@@ -2084,11 +2239,42 @@ function ocrDisagree_(m) {
  * Claude가 안 되면(키 없음·크레딧 소진·한도) 무료 모델 두 개로 교차 확인
  */
 function ocrReceipt_(claudeKey, freeKey, image, hints) {
-  if (!claudeKey && !freeKey) throw codeError_('OCR_NO_KEY', '영수증 인식을 쓰려면 Claude나 OpenRouter 키를 먼저 등록해 주세요');
+  var out = ocrRun_(claudeKey, freeKey, image, {
+    prompt: ocrPrompt(hints),
+    schema: ocrSchema(hints),
+    parse: ocrParse,
+    unsure: function (results) {
+      return ocrOk_(results) < 2 || ocrDisagree_(ocrMerge(results, hints));
+    },
+  });
+  return { merged: ocrMerge(out.results, hints), results: out.results, engine: out.engine };
+}
+
+/** 가격표: 상품·용량·가격·행사를 읽고 단가 계산 (시트는 건드리지 않음) */
+function ocrPriceTag_(claudeKey, freeKey, image, hints) {
+  var out = ocrRun_(claudeKey, freeKey, image, {
+    prompt: tagPrompt(hints),
+    schema: tagSchema(),
+    parse: tagParse,
+    unsure: function (results) {
+      var m = tagMerge(results);
+      return !m || m.check;
+    },
+  });
+  var merged = tagMerge(out.results);
+  return { merged: merged, unit: tagUnit(merged), results: out.results, engine: out.engine };
+}
+
+/**
+ * 사진 한 장을 AI로 읽기 (영수증·가격표 공통)
+ * Claude가 있으면 Haiku + 무료 하나 → 애매하면 Opus 판정. 없거나 안 되면 무료 모델 두 개가 맞을 때까지.
+ */
+function ocrRun_(claudeKey, freeKey, image, spec) {
+  if (!claudeKey && !freeKey) throw codeError_('OCR_NO_KEY', '사진 인식을 쓰려면 Claude나 OpenRouter 키를 먼저 등록해 주세요');
   image = String(image || '');
   if (!image || image.length > 6000000) throw codeError_('OCR_BAD_IMAGE', '사진이 없거나 너무 커요');
   ocrCount_();
-  var prompt = ocrPrompt(hints);
+  var prompt = spec.prompt;
   var free = [];
   if (freeKey) {
     try {
@@ -2108,26 +2294,23 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
     );
     var ms = Date.now() - t0;
     responses.forEach(function (res, i) {
-      results.push(reqs[i].read(reqs[i].model, res, ms));
+      results.push(reqs[i].read(reqs[i].model, res, ms, spec.parse));
     });
   };
   var freeReq = function (m) {
     return { model: m, req: ocrRequest_(freeKey, m, prompt, image), read: ocrReadResponse_ };
   };
   var claudeReq = function (m, effort) {
-    return { model: m, req: claudeRequest_(claudeKey, m, prompt, image, hints, effort), read: claudeReadResponse_ };
+    return { model: m, req: claudeRequest_(claudeKey, m, prompt, image, spec.schema, effort), read: claudeReadResponse_ };
   };
 
-  var claudeOk = false;
   if (claudeKey) {
     var first = [claudeReq(CLAUDE_READER, 'low')];
     if (free.length) first.push(freeReq(free[next++]));
     run(first);
-    claudeOk = results[0].ok;
-    if (claudeOk) {
-      var m = ocrMerge(results, hints);
-      if (ocrOk_(results) < 2 || ocrDisagree_(m)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
-      return { merged: ocrMerge(results, hints), results: results, engine: 'claude' };
+    if (results[0].ok) {
+      if (spec.unsure(results)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
+      return { results: results, engine: 'claude' };
     }
   }
   // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 세 번.
@@ -2142,5 +2325,5 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
     run(batch.map(freeReq));
   }
   ocrMarkBad_(results);
-  return { merged: ocrMerge(results, hints), results: results, engine: claudeKey ? 'free-fallback' : 'free' };
+  return { results: results, engine: claudeKey ? 'free-fallback' : 'free' };
 }

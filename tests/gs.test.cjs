@@ -635,6 +635,49 @@ test('탭 제목 줄 위치 기억: 다시 훑지 않되, 제목 줄이 옮겨�
   assert.equal(r.data.months[0].rows.length, before, '옮긴 제목 줄도 찾음');
 });
 
+test('가격표 읽기: 두 무료 모델이 맞춘 숫자로 단가 계산, 시트는 그대로 / 품목기록은 새 탭에만 덧붙이기', () => {
+  const core = require('../sheet/core.js');
+  // 단가 계산: 2+1, 할인가, L 단위, 묶음
+  assert.deepEqual(core.tagUnit({ price: 12900, promoPrice: null, promo: '2+1', size: 2600, unit: 'ml', pack: 1 }), { pay: 25800, get: 3, perPack: 8600, per: 330.8, perLabel: '100ml당' });
+  const water = core.tagParse('{"size":"2","unit":"L","pack":6,"price":6480,"promo_price":5980,"promo":"없음"}');
+  assert.equal(water.size, 2000);
+  assert.equal(water.promo, '', '행사 글자가 아니면 비움');
+  assert.equal(core.tagUnit(water).per, 49.8, '할인가 기준');
+  assert.equal(core.tagParse('{"size":"1.8","unit":"L","price":4980}').size, 1800, '소수점 L');
+  assert.equal(core.tagUnit(core.tagParse('{"unit":"개","pack":5,"price":4500,"promo":"1+1"}')).per, 450, '라면 5입 1+1 → 1개당');
+
+  const sh = makeSheet();
+  const props = { PIN: '1234', OPENROUTER_KEY: 'sk-or-v1-good0000000' };
+  const net = { up: true };
+  const tag = (price) => JSON.stringify({ name: '다우니 실내건조 2.6L', base_name: '다우니 섬유유연제', brand: '다우니', size: 2600, unit: 'ml', pack: 1, price, promo_price: 0, promo: '2+1', store: '' });
+  net.openrouter = (url, opts) => {
+    if (url.endsWith('/models')) return { code: 200, body: { data: ['nvidia/a-vl:free', 'qwen/b:free', 'meta/c:free'].map((id) => ({ id, architecture: { input_modalities: ['image'] } })) } };
+    const body = JSON.parse(opts.payload);
+    assert.match(body.messages[0].content[0].text, /가격표/);
+    return { code: 200, body: { choices: [{ message: { content: tag(body.model === 'meta/c:free' ? 1290 : 12900) } }] } };
+  };
+  const env = loadScript([sh], props, net);
+  const p = (b) => env.post({ pin: '1234', ...b });
+  const before = JSON.stringify([sh.grid, sh.formulas, env.ss.sheets.length]);
+  const r = p({ action: 'ocr.priceTag', image: 'abc', hints: {} });
+  assert.ok(r.ok, r.error);
+  assert.equal(r.result.merged.price, 12900, '두 모델이 맞춘 숫자');
+  assert.equal(r.result.merged.check, false);
+  assert.equal(r.result.unit.perPack, 8600);
+  assert.equal(JSON.stringify([sh.grid, sh.formulas, env.ss.sheets.length]), before, '가격표 읽기는 시트를 건드리지 않음');
+  // 품목기록: 새 탭에만, 아래로 덧붙이기
+  let w = p({ action: 'items.add', rows: [{ date: '2026-12-09', store: '이마트', name: '=다우니', baseName: '다우니 섬유유연제', size: 2600, unit: 'ml', pack: 1, amount: 12900, promo: '2+1', perPack: 8600, per: 330.8, perLabel: '100ml당', source: '가격표', who: '민준' }] });
+  assert.ok(w.ok, w.error);
+  w = p({ action: 'items.add', rows: [{ date: '2026-12-09', name: '우유', amount: 2980, source: '가격표' }] });
+  const it = env.ss.getSheetByName('품목기록');
+  assert.ok(it, '품목기록 탭');
+  assert.equal(it.get(1, 1), '날짜');
+  assert.equal(it.get(2, 3), "'=다우니", '수식으로 안 들어감');
+  assert.equal(it.get(2, 13), '330.8원/100ml');
+  assert.equal(it.get(3, 3), '우유', '아래에 덧붙임');
+  assert.equal(JSON.stringify([sh.grid, sh.formulas]), JSON.stringify(JSON.parse(before).slice(0, 2)), '가계부 탭은 그대로');
+});
+
 console.log(`\n${pass}개 통과`);
 console.log('\n최종 시트 (위 8줄):');
 for (let r = 3; r <= 10; r++) console.log(' ', r, row(sh, r));

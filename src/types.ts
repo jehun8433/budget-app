@@ -240,3 +240,51 @@ export interface OcrStatus {
   error?: string;
 }
 export type OcrProvider = 'claude' | 'openrouter';
+
+/** 가격표 인식 */
+export interface PriceTagValue {
+  name: string;
+  baseName: string;
+  brand: string;
+  size: number | null;
+  unit: 'ml' | 'g' | '개';
+  pack: number;
+  price: number | null;
+  promoPrice: number | null;
+  promo: string; // '1+1', '2+1' 또는 ''
+  store: string;
+  check?: boolean; // 두 AI가 같은 숫자를 못 읽음 → 확인 필요
+}
+export interface PriceTagUnit {
+  pay: number;
+  get: number;
+  perPack: number;
+  per: number | null;
+  perLabel: string;
+}
+export interface PriceTagResponse {
+  merged: PriceTagValue | null;
+  unit: PriceTagUnit | null;
+  results: { model: string; ok: boolean; error?: string; ms?: number; provider?: 'claude' }[];
+  engine?: 'claude' | 'free' | 'free-fallback';
+}
+/** 품목기록 탭 한 줄 */
+export interface ItemRow {
+  date: string;
+  store: string;
+  name: string;
+  baseName: string;
+  brand: string;
+  size: number | null;
+  unit: string;
+  pack: number;
+  qty: number;
+  amount: number | null;
+  promo: string;
+  perPack: number | null;
+  per: number | null;
+  perLabel: string;
+  source: '가격표' | '영수증';
+  who: string;
+  link: string;
+}
