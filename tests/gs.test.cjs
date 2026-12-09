@@ -496,7 +496,7 @@ test('영수증 인식: 키 등록 → 무료 사진 모델 2개 호출 → 결�
   assert.equal(JSON.stringify([sh.grid, sh.formulas, ss.sheets.length]), before, '시트는 한 칸도 안 바뀜');
 });
 
-test('영수증 인식: Claude 기본 → 엇갈리면 Opus 판정 → 크레딧 없으면 무료 모델로, 하루 횟수 제한', () => {
+test('영수증 인식: Claude 하나만 → 금액을 못 읽거나 크레딧 없으면 무료 모델로, 하루 횟수 제한', () => {
   const sh = makeSheet();
   const props = { PIN: '1234', OPENROUTER_KEY: 'sk-or-v1-good0000000', OCR_DAILY_LIMIT: '4' };
   const net = { up: true };
@@ -535,23 +535,23 @@ test('영수증 인식: Claude 기본 → 엇갈리면 Opus 판정 → 크레딧
   assert.ok(r.result.claude && r.result.openrouter);
   assert.ok(!JSON.stringify(r).includes('sk-ant'), '키는 돌려주지 않음');
   const hints = { today: '2026-12-03', categories: [{ major: '생활비', minors: ['식비', '외식/배달'] }], methods: ['국민', '경남'] };
-  // 1) 일치: Haiku + 무료 하나만
+  // 1) Claude 하나만 (무료 모델은 부르지 않음)
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
   assert.ok(r.ok, r.error);
-  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free']);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5']);
   assert.equal(r.result.engine, 'claude');
   assert.equal(r.result.merged.total, 18000);
-  assert.equal(r.result.merged.check.total, false);
-  // 2) 엇갈림: Opus가 판정해서 다수결
-  free['qwen/qwen-vl:free'] = { total: 1800, date: '2026-12-02', minor: '식비' };
+  assert.deepEqual([r.result.merged.check.total, r.result.merged.check.date, r.result.merged.check.category], [false, false, false], 'Claude 결과는 믿음');
+  // 2) Claude가 금액을 못 읽음 → 무료 모델 두 개로
+  claude['claude-haiku-5-5'] = { total: null, date: '2026-12-02', minor: '외식/배달' };
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
-  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free', 'claude-opus-5-5']);
+  assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free', 'google/gemma-x:free']);
+  assert.equal(r.result.engine, 'free-fallback');
+  assert.match(r.result.results[0].error, /금액/);
   assert.equal(r.result.merged.total, 18000);
-  assert.equal(r.result.merged.check.total, false, 'Claude 두 모델이 같으면 확정');
-  assert.equal(r.result.merged.minor, '외식/배달');
+  claude['claude-haiku-5-5'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
   // 3) 크레딧 소진: 무료 모델 두 개로
   credit = false;
-  free['qwen/qwen-vl:free'] = { total: 18000, date: '2026-12-02', minor: '외식/배달' };
   r = p({ action: 'ocr.receipt', image: 'abc', hints });
   assert.deepEqual(calls.splice(0), ['claude-haiku-5-5', 'qwen/qwen-vl:free', 'google/gemma-x:free']);
   assert.equal(r.result.engine, 'free-fallback');

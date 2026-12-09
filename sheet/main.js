@@ -589,14 +589,13 @@ var OCR_API = 'https://openrouter.ai/api/v1';
 var CLAUDE_API = 'https://api.anthropic.com/v1';
 var CLAUDE_VERSION = '2026-10-21';
 var CLAUDE_READER = 'claude-haiku-5-5'; // 빠르고 싼 기본 읽기
-var CLAUDE_JUDGE = 'claude-opus-5-5'; // 결과가 엇갈릴 때 한 번 더
 var OCR_KEYS = { claude: 'ANTHROPIC_KEY', openrouter: 'OPENROUTER_KEY' };
 
 function ocrStatus_() {
   var props = PropertiesService.getScriptProperties();
   var st = { hasKey: false, claude: !!props.getProperty(OCR_KEYS.claude), openrouter: !!props.getProperty(OCR_KEYS.openrouter), models: [], usedToday: ocrUsedToday_(), dailyLimit: ocrDailyLimit_() };
   st.hasKey = st.claude || st.openrouter;
-  if (st.claude) st.models.push(CLAUDE_READER, CLAUDE_JUDGE + ' (엇갈릴 때)');
+  if (st.claude) st.models.push(CLAUDE_READER);
   if (st.openrouter) {
     try {
       st.models = st.models.concat(ocrModels_().slice(0, st.claude ? 2 : 4));
@@ -864,9 +863,6 @@ function ocrOk_(results) {
   }).length;
 }
 
-function ocrDisagree_(m) {
-  return !!(m.check.total || m.check.date || m.check.category);
-}
 
 /**
  * 1) Claude Haiku + 무료 모델 하나를 동시에 → 2) 엇갈리거나 하나뿐이면 Claude Opus가 한 번 더 읽어 판정
@@ -877,9 +873,10 @@ function ocrReceipt_(claudeKey, freeKey, image, hints) {
     prompt: ocrPrompt(hints),
     schema: ocrSchema(hints),
     parse: ocrParse,
-    unsure: function (results) {
-      return ocrOk_(results) < 2 || ocrDisagree_(ocrMerge(results, hints));
+    usable: function (results) {
+      return ocrMerge(results, hints).total !== null; // 금액을 못 읽었으면 무료 모델에게도 물어봄
     },
+    unusableMsg: 'Claude가 금액을 읽지 못했어요',
   });
   return { merged: ocrMerge(out.results, hints), results: out.results, engine: out.engine };
 }
@@ -891,10 +888,10 @@ function ocrPriceTag_(claudeKey, freeKey, image, hints) {
     schema: tagSchema(),
     parse: tagParse,
     need: 1, // 가격표는 글자가 크고 단순해서 하나만 읽어도 충분 (무료는 두 개 동시에 보내 먼저 성공한 쪽)
-    unsure: function (results) {
-      var m = tagMerge(results);
-      return !m || m.check;
+    usable: function (results) {
+      return !!tagMerge(results);
     },
+    unusableMsg: 'Claude가 가격을 읽지 못했어요',
   });
   var merged = tagMerge(out.results);
   return { merged: merged, unit: tagUnit(merged), results: out.results, engine: out.engine };
@@ -941,13 +938,12 @@ function ocrRun_(claudeKey, freeKey, image, spec) {
   };
 
   if (claudeKey) {
-    var first = [claudeReq(CLAUDE_READER, 'low')];
-    // need 1(가격표): Claude 하나만 → 느린 무료 모델을 기다리지 않음
-    if (free.length && need0 > 1) first.push(freeReq(free[next++]));
-    run(first);
+    // Claude 하나만 → 느린 무료 모델을 같이 기다리지 않음. 실패하거나 핵심 칸을 못 읽었을 때만 무료 모델로
+    run([claudeReq(CLAUDE_READER, 'low')]);
+    if (results[0].ok && (!spec.usable || spec.usable(results))) return { results: results, engine: 'claude' };
     if (results[0].ok) {
-      if (need0 > 1 && spec.unsure(results)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
-      return { results: results, engine: 'claude' };
+      results[0].ok = false;
+      results[0].error = spec.unusableMsg || 'Claude가 핵심 내용을 읽지 못했어요';
     }
   }
   // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 세 번.

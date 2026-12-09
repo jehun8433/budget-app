@@ -1103,6 +1103,8 @@ function ocrMerge(results, h) {
   });
   var out = { store: '', date: null, total: null, major: '', minor: '', method: '', payer: '', check: {}, models: good.length, candidates: [] };
   if (!vals.length) return out;
+  // Claude 하나만 읽었으면 그 결과를 믿음 (무료 모델은 두 개가 맞아야 확정)
+  var trust = good.length === 1 && good[0].provider === 'claude';
   var today = String(h.today || '');
   var digits = function (s) {
     return String(s || '').replace(/[^\d]/g, '');
@@ -1116,6 +1118,7 @@ function ocrMerge(results, h) {
       return t !== null && t !== '';
     });
     if (!x.length) return { value: null, ok: false };
+    if (trust) return { value: x[0], ok: true };
     for (var i = 0; i < x.length; i++)
       for (var k = i + 1; k < x.length; k++) if (x[i] === x[k]) return { value: x[i], ok: true };
     return { value: x[0], ok: false };
@@ -1133,7 +1136,8 @@ function ocrMerge(results, h) {
     }
   }
   out.total = t.value;
-  out.check.total = !t.ok || good.length < 2;
+  // Claude 혼자일 때: 적어 준 '합계 줄 글자'에 그 금액이 없으면 확인 필요
+  out.check.total = trust ? !(t.value !== null && digits(vals[0].totalText).indexOf(String(t.value)) >= 0) : !t.ok || good.length < 2;
   var d = agreed(
     vals.map(function (v) {
       return v.date;
@@ -1148,7 +1152,7 @@ function ocrMerge(results, h) {
   // 미래 날짜거나 1년보다 오래된 날짜는 의심
   var suspicious = out.date && today && (out.date > today || Number(out.date.slice(0, 4)) < Number(today.slice(0, 4)) - 1);
   if (suspicious) out.date = null;
-  out.check.date = !d.ok || good.length < 2 || !!suspicious;
+  out.check.date = !d.ok || (good.length < 2 && !trust) || !!suspicious;
   // 분류: 목록에 있는 것만. 여러 번 나온 것 먼저
   var valid = function (v) {
     return (h.categories || []).some(function (c) {
@@ -1180,7 +1184,7 @@ function ocrMerge(results, h) {
     out.major = out.candidates[0].major;
     out.minor = out.candidates[0].minor;
   }
-  out.check.category = keys.length !== 1 || counts[keys[0]] < 2;
+  out.check.category = keys.length !== 1 || (counts[keys[0]] < 2 && !trust);
   var methods = vals
     .map(function (v) {
       return v.method;
