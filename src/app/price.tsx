@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -15,7 +15,7 @@ import { useLedger } from '../state/ledger';
 import { LedgerError } from '../api';
 import { pickReceiptImage } from '../receipt';
 import { toDateString } from '../utils';
-import type { ItemRow, PriceTagUnit, PriceTagValue } from '../types';
+import type { PriceTagUnit, PriceTagValue } from '../types';
 import { colors, font, radius } from '../theme';
 
 const STORE_KEY = 'price-store-v1';
@@ -45,7 +45,6 @@ interface Card {
   reading?: boolean; // AI가 읽는 중
   v: PriceTagValue;
   date: string;
-  saved: boolean; // 품목기록 탭에 적었는지
 }
 
 const BLANK: PriceTagValue = { name: '', baseName: '', brand: '', size: null, unit: 'ml', pack: 1, price: null, promoPrice: null, promo: '', store: '' };
@@ -68,52 +67,7 @@ export default function PriceScreen() {
     storeRef.current = store;
   }, [cards, store]);
 
-  // 찍은 가격은 '품목기록' 탭에 한꺼번에 (화면을 떠나거나 앱을 내릴 때, 기다리지 않음)
-  const flush = useCallback(
-    (list: Card[] = cardsRef.current) => {
-      const todo = list.filter((c) => !c.reading && !c.saved && c.v.price);
-      if (!todo.length || !L.backend) return;
-      const rows: ItemRow[] = todo.map(({ v, date }) => {
-        const u = core.tagUnit(v);
-        return {
-          date,
-          store: storeRef.current.trim() || v.store,
-          name: v.name || v.baseName,
-          baseName: v.baseName || v.name,
-          brand: v.brand,
-          size: v.unit === '개' ? null : v.size,
-          unit: v.unit,
-          pack: v.pack,
-          qty: 1,
-          amount: v.promoPrice && v.price && v.promoPrice < v.price ? v.promoPrice : v.price,
-          promo: v.promo,
-          perPack: u?.perPack ?? null,
-          per: u?.per ?? null,
-          perLabel: u?.perLabel ?? '',
-          source: '가격표',
-          who: L.config.me,
-          link: '',
-        };
-      });
-      const ids = new Set(todo.map((c) => c.id));
-      setCards((cs) => cs.map((c) => (ids.has(c.id) ? { ...c, saved: true } : c)));
-      L.backend.itemsAdd(rows).catch(() => {}); // 기록용이라 실패해도 비교에는 영향 없음
-    },
-    [L.backend, L.config.me],
-  );
-  const flushRef = useRef(flush);
-  useEffect(() => {
-    flushRef.current = flush;
-  });
-  useEffect(() => () => flushRef.current(), []);
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
-    const onHide = () => document.visibilityState === 'hidden' && flushRef.current();
-    document.addEventListener('visibilitychange', onHide);
-    return () => document.removeEventListener('visibilitychange', onHide);
-  }, []);
-
-  // 앱이 새로 고쳐져도 오늘 찍은 건 그대로 (다른 날 것은 기록만 하고 비움)
+  // 앱이 새로 고쳐져도 오늘 찍은 건 그대로 (다른 날 것은 비움). 가격표는 비교만 하고 시트에는 적지 않음
   useEffect(() => {
     (async () => {
       try {
@@ -121,8 +75,6 @@ export default function PriceScreen() {
         if (s) setStore(s);
         const list: Card[] = raw ? JSON.parse(raw) : [];
         const today = toDateString(new Date());
-        const old = list.filter((c) => c.date !== today);
-        if (old.length) flushRef.current(old);
         const keep = list.filter((c) => c.date === today && !c.reading);
         nextId.current = keep.reduce((m, c) => Math.max(m, c.id + 1), 1);
         setCards(keep);
@@ -146,7 +98,7 @@ export default function PriceScreen() {
     const image = await pickReceiptImage(1200); // 가격표는 글자가 커서 작게 보내도 충분 → 올리기·읽기 빨라짐
     if (!image || !L.backend) return;
     const id = nextId.current++;
-    setCards((cs) => [...cs, { id, reading: true, v: BLANK, date: toDateString(new Date()), saved: false }]);
+    setCards((cs) => [...cs, { id, reading: true, v: BLANK, date: toDateString(new Date()) }]);
     try {
       const res = await L.backend.ocrPriceTag(image);
       if (!res.merged) {
@@ -166,7 +118,6 @@ export default function PriceScreen() {
   };
 
   const clearAll = () => {
-    flush();
     setCards((cs) => cs.filter((c) => c.reading));
   };
 
@@ -357,7 +308,7 @@ export default function PriceScreen() {
         )}
         {cards.length > 0 && (
           <Txt v="caption" color={colors.text4} align="center">
-            카드를 누르면 고치거나 뺄 수 있어요 · 찍은 가격은 시트의 &apos;품목기록&apos; 탭에 쌓여요
+            카드를 누르면 고치거나 뺄 수 있어요 · 찍은 가격은 오늘 하루만 이 화면에 남아요
           </Txt>
         )}
       </ScrollView>
@@ -367,7 +318,7 @@ export default function PriceScreen() {
           title="✏️ 직접"
           kind="secondary"
           style={{ flex: 1 }}
-          onPress={() => setEditing({ id: 0, v: { ...BLANK, unit: cards.length ? cards[cards.length - 1].v.unit : 'ml' }, date: toDateString(new Date()), saved: false })}
+          onPress={() => setEditing({ id: 0, v: { ...BLANK, unit: cards.length ? cards[cards.length - 1].v.unit : 'ml' }, date: toDateString(new Date()) })}
         />
         <Button title={reading ? '📷 하나 더 (읽는 중…)' : cards.length ? '📷 하나 더 찍기' : '📷 가격표 찍기'} onPress={shoot} style={{ flex: 2.4 }} />
       </View>
@@ -382,8 +333,8 @@ export default function PriceScreen() {
               setEditing(null);
             }}
             onSave={(v) => {
-              if (editing.id) setCards((cs) => cs.map((c) => (c.id === editing.id ? { ...c, v, saved: false } : c)));
-              else setCards((cs) => [...cs, { id: nextId.current++, v, date: editing.date, saved: false }]);
+              if (editing.id) setCards((cs) => cs.map((c) => (c.id === editing.id ? { ...c, v } : c)));
+              else setCards((cs) => [...cs, { id: nextId.current++, v, date: editing.date }]);
               setEditing(null);
             }}
           />
