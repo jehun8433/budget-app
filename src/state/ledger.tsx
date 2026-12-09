@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
-import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type SaveResponse } from '../api';
+import { demoBackend, isPinError, LedgerError, sheetBackend, type Backend, type ItemsRead, type SaveResponse } from '../api';
 import { clearDataCache, loadConfig, loadDataCache, saveConfig, saveDataCache, takeConnectFromUrl, type Config } from '../config';
 import type { BatchOp, LedgerData, MonthBlock, NewEntry, RowFields, SettingsChange, SheetRow, TableKey } from '../types';
 
@@ -56,6 +56,7 @@ export function useLedger(): Ledger {
 export interface ItemsAsk {
   entry: NewEntry;
   image?: string; // 영수증·주문 내역 사진 (JPEG base64)
+  pre?: Promise<ItemsRead>; // 저장하는 동안 미리 읽어 둔 품목 (기록은 물어본 뒤에)
 }
 
 export interface Pending {
@@ -315,11 +316,14 @@ export function LedgerProvider({ children }: { children: ReactNode }) {
   );
   const saveLater = useCallback(
     (job: { label: string; entry?: NewEntry; ops?: BatchOp[]; msg?: string; ask?: ItemsAsk }) => {
-      const p: Pending = { id: nextId.current++, ...job };
+      // 영수증 사진이 있으면 저장과 동시에 품목을 미리 읽어 둠 → '기록하기'를 누르면 바로 나옴 (시트에는 안 씀)
+      const ask = job.ask?.image && backend && !job.ask.pre ? { ...job.ask, pre: backend.ocrItems(job.ask.image) } : job.ask;
+      ask?.pre?.catch(() => {});
+      const p: Pending = { id: nextId.current++, ...job, ask };
       setOutbox((o) => [...o, p]);
       runPending(p);
     },
-    [runPending],
+    [runPending, backend],
   );
   const retryPending = useCallback(
     (id: number) => {

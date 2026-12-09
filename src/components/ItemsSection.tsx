@@ -8,7 +8,7 @@ import Sheet, { revealOnFocus } from '../ui/Sheet';
 import Segmented from '../ui/Segmented';
 import ListRow from '../ui/ListRow';
 import { useLedger } from '../state/ledger';
-import { LedgerError } from '../api';
+import { LedgerError, type ItemsRead } from '../api';
 import { pickReceiptImage } from '../receipt';
 import { itemsRef, sizeLabel } from '../items';
 import type { ItemDraft, ItemRecord, SheetRow } from '../types';
@@ -35,6 +35,7 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
   const [editRec, setEditRec] = useState<ItemRecord | null>(null); // 이미 기록한 품목 고치기
   const [reading, setReading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [readInfo, setReadInfo] = useState(''); // 'Claude · 3.1초' 같은 읽은 AI·시간
   const started = useRef(false);
 
   const ref = itemsRef(row);
@@ -52,12 +53,16 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
     };
   }, [L.backend, refKey]);
 
-  const readPhoto = async (image: string) => {
+  const readPhoto = async (image: string, pre?: Promise<ItemsRead>) => {
     if (!L.backend) return;
     setReading(true);
     setError('');
+    const t0 = Date.now();
     try {
-      const r = await L.backend.ocrItems(image);
+      const r = await (pre ?? L.backend.ocrItems(image));
+      const ok = r.results.find((x) => x.ok);
+      const who = ok ? (ok.provider === 'claude' ? 'Claude' : '무료 AI') : '';
+      setReadInfo(pre && Date.now() - t0 < 300 ? `${who} · 저장하는 동안 미리 읽어 뒀어요` : who && ok?.ms ? `${who} · ${(ok.ms / 1000).toFixed(1)}초` : who);
       if (!r.items.length) {
         setError('사진에서 품목을 찾지 못했어요. 내용에서 가져오거나 직접 적어 주세요.');
         return;
@@ -71,6 +76,7 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
     }
   };
   const fromMemo = () => {
+    setReadInfo('');
     setSource('내용');
     setDraft(core.memoToItems(row.memo, row.amount));
   };
@@ -90,7 +96,7 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
     // 화면이 뜬 다음에 시작 (렌더 중 상태 바꾸기 피하기)
     Promise.resolve().then(() => {
       L.setItemsAsk(null);
-      if (ask.image) readPhoto(ask.image);
+      if (ask.image) readPhoto(ask.image, ask.pre);
       else fromMemo();
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -265,6 +271,12 @@ export default function ItemsSection({ row, autoStart }: { row: SheetRow; autoSt
                 </Txt>
               </Pressy>
             </ScrollView>
+            {source === '영수증' && !!readInfo && (
+              <Txt v="caption" color={colors.text3}>
+                {readInfo}
+                {readInfo.startsWith('무료') ? ' (Claude를 못 써서 느렸어요)' : ''}
+              </Txt>
+            )}
             {row.amount !== null && (
               <Txt v="caption" color={total(draft) === row.amount ? colors.green : colors.text3}>
                 품목 합계 {formatWon(total(draft))} · 지출 {formatWon(row.amount)}

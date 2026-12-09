@@ -8,6 +8,8 @@ export interface SaveResponse {
   data: LedgerData;
 }
 
+export type ItemsRead = { items: ItemDraft[]; results: { model: string; ok: boolean; error?: string; ms?: number; provider?: string }[] };
+
 export interface Backend {
   kind: 'sheet' | 'demo';
   load(): Promise<LedgerData>;
@@ -26,7 +28,7 @@ export interface Backend {
   ocrReceipt(image: string, hints: OcrHints): Promise<OcrResponse>; // image: JPEG base64
   ocrPriceTag(image: string): Promise<PriceTagResponse>;
   itemsAdd(rows: ItemRow[]): Promise<{ added: number }>; // 앱 전용 '품목기록' 탭에 덧붙이기
-  ocrItems(image: string): Promise<{ items: ItemDraft[]; results: { model: string; ok: boolean; error?: string }[] }>;
+  ocrItems(image: string): Promise<ItemsRead>;
   itemsForRow(ref: ItemsRef): Promise<{ items: ItemRecord[] }>;
   itemsAttach(ref: ItemsRef, rows: Partial<ItemRow>[]): Promise<{ items: ItemRecord[] }>;
   itemsUpdate(ref: ItemsRef, r: number, expect: { name: string; amount: number | null }, fields: ItemDraft): Promise<{ items: ItemRecord[] }>;
@@ -273,7 +275,7 @@ export function demoBackend(): Backend {
           { name: '서울우유 1L', baseName: '서울우유 흰우유', brand: '서울우유', size: 1000, unit: 'ml' as const, qty: 2, amount: 5960 },
           { name: '신라면 5입', baseName: '신라면', brand: '농심', size: null, unit: '개' as const, qty: 1, amount: 4480 },
         ],
-        results: [{ model: 'claude-haiku-5-5 (체험)', ok: true }],
+        results: [{ model: 'claude-haiku-5-5 (체험)', ok: true, ms: 1200, provider: 'claude' as const }],
       };
     },
     itemsForRow: async (ref) => ({ items: demoItems.filter((x) => x.entry === core.itemsEntryKey(ref.entry)) }),

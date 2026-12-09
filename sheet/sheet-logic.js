@@ -1329,7 +1329,7 @@ function tagUnit(v) {
 function itemsPrompt() {
   return [
     '영수증 또는 온라인 쇼핑 주문 내역(쿠팡·네이버 등) 화면입니다. 산 물건 목록을 아래 JSON 하나로만 답하세요. 설명이나 ``` 없이.',
-    '{"items":[{"name":"상품명 (적힌 그대로)","base_name":"브랜드+종류만 (용량·개수 빼고)","brand":"브랜드","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","qty":산 개수,"amount":그 줄 금액}]}',
+    '{"items":[{"name":"상품명 (적힌 그대로)","base_name":"브랜드+종류만 (용량·개수 빼고)","size":한 개 용량 숫자,"unit":"ml 또는 g 또는 개","qty":산 개수,"amount":그 줄 금액}]}',
     '규칙:',
     '- 물건 줄만. 합계·부가세·포인트·배송비·쿠폰·할인 줄은 넣지 마세요.',
     '- 용량은 ml·g로 바꾸세요 (1.8L → 1800 ml, 1kg → 1000 g). 용량이 없으면 unit "개", size 1.',
@@ -1351,8 +1351,8 @@ function itemsSchema() {
         items: {
           type: 'object',
           additionalProperties: false,
-          required: ['name', 'base_name', 'brand', 'size', 'unit', 'qty', 'amount'],
-          properties: { name: str, base_name: str, brand: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, qty: int, amount: int },
+          required: ['name', 'base_name', 'size', 'unit', 'qty', 'amount'],
+          properties: { name: str, base_name: str, size: int, unit: { type: 'string', enum: ['ml', 'g', '개'] }, qty: int, amount: int },
         },
       },
     },
@@ -1375,7 +1375,7 @@ function itemsParse(text) {
       return {
         name: String(it.name || '').trim(),
         baseName: String(it.base_name || it.name || '').trim(),
-        brand: String(it.brand || '').trim(),
+        brand: String(it.brand || String(it.base_name || it.name || '').trim().split(/\s+/)[0] || '').trim(), // 따로 묻지 않고 기준 이름 첫 낱말
         size: unit === '개' ? null : size ? Math.round(size) : null,
         unit: unit,
         qty: ocrNum(it.qty) || 1,
