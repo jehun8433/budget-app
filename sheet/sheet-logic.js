@@ -1297,7 +1297,7 @@ function tagMerge(results) {
     return count[key(y)] - count[key(x)] || x.name.length - y.name.length;
   })[0];
   var out = JSON.parse(JSON.stringify(best));
-  out.check = count[key(best)] < 2; // 두 AI가 같은 숫자를 읽지 못했으면 확인 필요
+  out.check = vals.length >= 2 && count[key(best)] < 2; // 두 AI가 읽은 숫자가 서로 다르면 확인 필요
   return out;
 }
 
@@ -2256,6 +2256,7 @@ function ocrPriceTag_(claudeKey, freeKey, image, hints) {
     prompt: tagPrompt(hints),
     schema: tagSchema(),
     parse: tagParse,
+    need: 1, // 가격표는 글자가 크고 단순해서 하나만 읽어도 충분 (무료는 두 개 동시에 보내 먼저 성공한 쪽)
     unsure: function (results) {
       var m = tagMerge(results);
       return !m || m.check;
@@ -2285,6 +2286,7 @@ function ocrRun_(claudeKey, freeKey, image, spec) {
   }
   var results = [];
   var next = 0;
+  var need0 = spec.need || 2; // 성공이 몇 개 모이면 끝낼지
   var run = function (reqs) {
     var t0 = Date.now();
     var responses = UrlFetchApp.fetchAll(
@@ -2306,17 +2308,18 @@ function ocrRun_(claudeKey, freeKey, image, spec) {
 
   if (claudeKey) {
     var first = [claudeReq(CLAUDE_READER, 'low')];
-    if (free.length) first.push(freeReq(free[next++]));
+    // need 1(가격표): Claude 하나만 → 느린 무료 모델을 기다리지 않음
+    if (free.length && need0 > 1) first.push(freeReq(free[next++]));
     run(first);
     if (results[0].ok) {
-      if (spec.unsure(results)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
+      if (need0 > 1 && spec.unsure(results)) run([claudeReq(CLAUDE_JUDGE, 'medium')]);
       return { results: results, engine: 'claude' };
     }
   }
   // 무료 모델로 (Claude가 없거나 실패한 경우). 두 개가 성공할 때까지 최대 세 번.
   // 첫 번째는 하나 더 얹어 동시에 보냄 → 하나가 붐벼도 다시 기다리지 않게
   for (var round = 0; round < 3 && free.length; round++) {
-    var need = 2 - ocrOk_(results);
+    var need = need0 - ocrOk_(results);
     if (need <= 0) break;
     if (round === 0) need++;
     var batch = free.slice(next, next + need);

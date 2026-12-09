@@ -1296,7 +1296,7 @@ function tagMerge(results) {
     return count[key(y)] - count[key(x)] || x.name.length - y.name.length;
   })[0];
   var out = JSON.parse(JSON.stringify(best));
-  out.check = count[key(best)] < 2; // 두 AI가 같은 숫자를 읽지 못했으면 확인 필요
+  out.check = vals.length >= 2 && count[key(best)] < 2; // 두 AI가 읽은 숫자가 서로 다르면 확인 필요
   return out;
 }
 

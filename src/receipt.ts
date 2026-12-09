@@ -3,7 +3,7 @@ import type { LedgerData, OcrHints } from './types';
 import { toDateString } from './utils';
 
 /** 사진 고르기(카메라·앨범) → 긴 변 1600px JPEG base64. 웹 전용, 취소하면 null */
-export function pickReceiptImage(): Promise<string | null> {
+export function pickReceiptImage(max = 1600): Promise<string | null> {
   if (Platform.OS !== 'web' || typeof document === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
     const input = document.createElement('input');
@@ -22,7 +22,7 @@ export function pickReceiptImage(): Promise<string | null> {
       const file = input.files?.[0];
       if (!file) return finish(null);
       try {
-        finish(await shrink(file));
+        finish(await shrink(file, max));
       } catch {
         finish(null);
       }
