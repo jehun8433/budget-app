@@ -192,6 +192,7 @@ export interface OcrHints {
   categories: { major: string; minors: string[] }[];
   methods: string[];
   payers?: string[];
+  examples?: string[]; // 우리 집 예전 기록 '가게 → 대분류 › 소분류' (분류를 우리 습관대로 고르게)
 }
 export interface OcrValue {
   store: string;
@@ -216,6 +217,7 @@ export interface OcrMerged {
   check: { total?: boolean; date?: boolean; category?: boolean; method?: boolean };
   models: number;
   candidates: { major: string; minor: string }[];
+  fromHistory?: boolean; // 분류를 같은 가게 예전 기록대로 고름
 }
 export interface OcrModelResult {
   model: string;

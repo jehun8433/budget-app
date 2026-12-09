@@ -14,7 +14,7 @@ import Sheet from '../ui/Sheet';
 import DeductSheet from './DeductSheet';
 import { ReceiptCard, ReceiptFail, ReceiptReading } from './ReceiptResult';
 import { LedgerError } from '../api';
-import { ocrHints, pickReceiptImage } from '../receipt';
+import { ocrHints, pickReceiptImage, storeCategory } from '../receipt';
 import { itemsWorthy } from '../items';
 import { walletForMethod, type Wallet } from '../wallet';
 import { useLedger } from '../state/ledger';
@@ -226,6 +226,11 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
     setReading(true);
     try {
       const res = await L.backend.ocrReceipt(image, ocrHints(data));
+      // 같은 가게를 예전에 적은 분류가 있으면 그걸로 (AI 판단보다 우리 집 습관 우선)
+      const past = res.merged.store ? storeCategory(data, res.merged.store) : null;
+      if (past && data.categories.some((c) => c.major === past.major && c.minors.includes(past.minor))) {
+        res.merged = { ...res.merged, major: past.major, minor: past.minor, fromHistory: true };
+      }
       const m = res.merged;
       if (!res.results.some((r) => r.ok)) {
         setOcrFail(res);

@@ -34,7 +34,7 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
   const fields: Field[] = [
     { label: '금액', value: m.total ? formatWon(m.total) : '못 읽었어요', check: !!m.check.total || !m.total },
     { label: '날짜', value: m.date ?? '못 읽었어요 (오늘로 둘게요)', check: !!m.check.date || !m.date },
-    { label: '분류', value: m.minor ? `${m.major} › ${m.minor}` : '못 골랐어요', check: !!m.check.category || !m.minor },
+    { label: '분류', value: m.minor ? `${m.major} › ${m.minor}${m.fromHistory ? ' (예전 기록대로)' : ''}` : '못 골랐어요', check: !m.fromHistory && (!!m.check.category || !m.minor) },
     { label: '결제수단', value: m.method || '못 골랐어요', check: !!m.check.method || !m.method },
   ];
   const checks = fields.filter((f) => f.check).length;
