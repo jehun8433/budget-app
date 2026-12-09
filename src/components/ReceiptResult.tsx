@@ -15,7 +15,7 @@ export function ReceiptReading({ visible }: { visible: boolean }) {
       <View style={{ alignItems: 'center', gap: 14, paddingVertical: 16 }}>
         <ActivityIndicator size="large" color={colors.primary} />
         <Txt v="body" color={colors.text2} align="center">
-          {'AI 두 개가 따로 읽고 서로 맞춰 보고 있어요\n보통 몇 초, 무료 모델로 넘어가면 30초까지 걸려요'}
+          {'금액·날짜·가게·결제수단을 읽고 있어요\nClaude는 보통 몇 초면 끝나요\n(Claude를 못 쓰면 무료 AI로 넘어가서 20~30초 걸려요)'}
         </Txt>
       </View>
     </Sheet>
@@ -23,7 +23,7 @@ export function ReceiptReading({ visible }: { visible: boolean }) {
 }
 
 const modelName = (id: string) =>
-  id.startsWith('claude-haiku-5-5') ? 'Claude Haiku 5.5' + id.slice(16) : id.startsWith('claude-opus-5-5') ? 'Claude Opus 5.5 (판정)' + id.slice(15) : id;
+  id.startsWith('claude-haiku-5-5') ? 'Claude Haiku 5.5' + id.slice(16) : id.replace(/:free$/, ' (무료)');
 
 type Field = { label: string; value: string; check: boolean };
 
@@ -46,7 +46,7 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
           {m.store || '영수증'}에서 읽었어요
         </Txt>
         <Txt v="caption" weight="700" color={checks ? colors.orange : colors.green}>
-          {checks ? `${checks}칸 확인 필요` : 'AI 결과 일치'}
+          {checks ? `${checks}칸 확인 필요` : '모두 읽었어요'}
         </Txt>
       </View>
       <View style={{ marginTop: 10, gap: 6 }}>
@@ -65,7 +65,7 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
       {m.candidates.length > 1 && (
         <View style={{ marginTop: 10, gap: 6 }}>
           <Txt v="caption" color={colors.text3}>
-            AI마다 분류가 달랐어요. 맞는 걸 골라 주세요
+            분류 후보가 여러 개예요. 맞는 걸 골라 주세요
           </Txt>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {m.candidates.map((c) => (
@@ -80,17 +80,17 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
       )}
       {ocr.engine === 'free-fallback' && (
         <Txt v="caption" color={colors.orange} style={{ marginTop: 8 }}>
-          Claude를 쓰지 못해서 무료 모델로 읽었어요 ({ocr.results.find((r) => r.provider === 'claude')?.error})
+          Claude가 읽지 못해서 무료 AI로 읽었어요 · {ocr.results.find((r) => r.provider === 'claude')?.error}
         </Txt>
       )}
       {checks > 0 && (
         <Txt v="caption" color={colors.text3} style={{ marginTop: 8 }}>
-          주황색 칸은 아래에서 한 번 더 확인해 주세요
+          주황색 칸은 저장하기 전에 한 번 더 봐 주세요
         </Txt>
       )}
       <Pressy onPress={() => setOpen((o) => !o)} hitSlop={8} style={{ marginTop: 10 }}>
         <Txt v="caption" weight="600" color={colors.text3}>
-          AI별 결과 {open ? '접기 ▴' : '보기 ▾'}
+          읽은 내용 자세히 {open ? '접기 ▴' : '보기 ▾'}
         </Txt>
       </Pressy>
       {open && (
@@ -106,7 +106,6 @@ export function ReceiptCard({ ocr, onPickCategory }: { ocr: OcrResponse; onPickC
                   {[r.value.store, r.value.date ?? '날짜 ?', r.value.total ? formatWon(r.value.total) : '금액 ?', r.value.minor ? `${r.value.major}›${r.value.minor}` : '', r.value.method]
                     .filter(Boolean)
                     .join(' · ')}
-                  {r.value.items.length ? `\n품목: ${r.value.items.map((it) => it.name + (it.amount ? ` ${it.amount.toLocaleString('ko-KR')}` : '')).join(', ')}` : ''}
                 </Txt>
               ) : (
                 <Txt v="caption" color={colors.red}>
@@ -137,7 +136,7 @@ export function ReceiptFail({ ocr, onClose, onSettings }: { ocr: OcrResponse | n
       <View style={{ gap: 8 }}>
         {(ocr?.results ?? []).length === 0 && (
           <Txt v="body" color={colors.text2}>
-            쓸 수 있는 모델이 없어요. 영수증 인식 설정에서 키를 확인해 주세요.
+            쓸 수 있는 AI가 없어요. 전체 → 영수증 인식에서 키를 확인해 주세요.
           </Txt>
         )}
         {(ocr?.results ?? []).map((r, i) => (
@@ -152,7 +151,7 @@ export function ReceiptFail({ ocr, onClose, onSettings }: { ocr: OcrResponse | n
           </View>
         ))}
         <Txt v="caption" color={colors.text3}>
-          이 화면을 캡처해서 보내 주시면 원인을 찾을 수 있어요. 그동안은 금액을 직접 입력해 주세요.
+          사진이 흐리거나 잘렸으면 다시 찍어 보세요. 계속 안 되면 이 화면을 캡처해서 보내 주세요.
         </Txt>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
           <Pressy onPress={onSettings} style={[styles.failBtn, { backgroundColor: colors.fill }]} scale={0.97}>

@@ -70,7 +70,7 @@ export default function More() {
           <ListRow left={<Txt style={{ fontSize: 22 }}>📈</Txt>} title="자금 흐름" sub="월별 수입·지출, 총자금 추이, 자산 구성" chevron onPress={() => router.push('/report')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>📊</Txt>} title="통계" sub="월별 추이 · 분류별 지출" chevron onPress={() => router.push('/stats')} />
           <ListRow left={<Txt style={{ fontSize: 22 }}>🏷️</Txt>} title="가격표 비교" sub="행사·묶음을 실제 단가로 · 여러 개 찍어 비교" chevron onPress={() => router.push('/price')} />
-          <ListRow left={<Txt style={{ fontSize: 22 }}>🧾</Txt>} title="영수증 인식" sub="사진으로 지출 입력 · 무료 AI 키 등록" chevron onPress={() => router.push('/ocr')} />
+          <ListRow left={<Txt style={{ fontSize: 22 }}>🧾</Txt>} title="영수증 인식" sub="영수증·결제 알림·가격표 사진 읽기 · AI 키 등록" chevron onPress={() => router.push('/ocr')} />
         </Group>
 
         {env !== 'native' && (

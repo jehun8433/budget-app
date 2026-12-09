@@ -49,10 +49,10 @@ const GUIDE: Record<OcrProvider, { title: string; badge: string; prefix: string;
         <B>sk-ant-</B>로 시작하는 키를 <B>복사</B>하고, 돌아와서 아래 <B>[붙여넣고 등록]</B>을 눌러요
       </Txt>,
     ],
-    note: 'Max를 시작하고 7일이 지나야 API 크레딧 항목이 보여요. 그 전에는 아래 무료 모델만 등록해 두면 돼요.',
+    note: 'Max를 시작하고 7일이 지나야 API 크레딧 항목이 보여요. 키는 만료 없음(No expiration)으로 만들고, 콘솔에 카드는 등록하지 마세요. 카드가 없으면 돈이 나가지 않아요.',
   },
   openrouter: {
-    title: '무료 모델 (예비)',
+    title: '무료 AI (예비)',
     badge: 'Claude가 없거나 안 될 때 자동으로 사용',
     prefix: 'sk-or-',
     url: 'https://openrouter.ai/settings/keys',
@@ -62,7 +62,7 @@ const GUIDE: Record<OcrProvider, { title: string; badge: string; prefix: string;
         위 버튼으로 OpenRouter에 들어가 <B>구글 계정으로 가입</B>해요. 카드 등록이나 충전은 하지 마세요.
       </Txt>,
       <Txt key="2" v="body">
-        <B>Create Key</B>를 누르고{'\n'}· Name: 아무거나{'\n'}· Expiration: <B>No expiration</B>{'\n'}· Credit limit: <B>1</B> (0이면 무료 모델도 막혀요){'\n'}· Reset limit: N/A 그대로
+        <B>Create Key</B>를 누르고{'\n'}· Name: 아무거나{'\n'}· Expiration: <B>No expiration</B>{'\n'}· Credit limit: <B>1</B> (0이면 무료 AI도 막혀요){'\n'}· Reset limit: N/A 그대로
       </Txt>,
       <Txt key="3" v="body">
         <B>sk-or-</B>로 시작하는 키를 <B>복사</B>하고, 돌아와서 아래 <B>[붙여넣고 등록]</B>을 눌러요
@@ -200,7 +200,7 @@ export default function OcrSettings() {
     L.showToast(msg);
   };
 
-  const mode = !status ? '확인 중…' : status.claude ? '✅ Claude로 읽어요' : status.openrouter ? '✅ 무료 모델로 읽어요' : '키를 등록해 주세요';
+  const mode = !status ? '확인 중…' : status.claude ? '✅ Claude로 읽어요' : status.openrouter ? '✅ 무료 AI로 읽어요 (느려요)' : '키를 등록해 주세요';
 
   return (
     <SafeAreaView style={styles.page} edges={['top', 'bottom']}>
@@ -211,7 +211,7 @@ export default function OcrSettings() {
             {mode}
           </Txt>
           <Txt v="label" color={colors.text2} style={{ marginTop: 6 }}>
-            {'지출 입력에서 [영수증 찍어서 입력]을 누르면 AI 두 개가 따로 읽고 서로 맞춰 봐요.\n· Claude 키가 있으면: Claude + 무료 모델로 읽고, 다르면 Claude가 한 번 더 판정\n· Claude를 못 쓰면(키 없음·크레딧 소진): 무료 모델 두 개로 자동 전환\n\n처음이면 아래 무료 모델 키부터 등록해 보세요.'}
+            {'영수증·결제 알림 캡처·가격표 사진을 AI가 읽어요.\n· Claude 키가 있으면: Claude 혼자 몇 초 만에 읽어요\n· Claude가 안 되면(키 없음·크레딧 소진·못 읽음): 무료 AI 두 개가 읽고 서로 맞춰 봐요 (20~30초)\n\nClaude 키를 등록하는 걸 추천해요. 무료 AI 키는 예비용이에요.'}
           </Txt>
           {!!status && (
             <Txt v="caption" color={colors.text3} style={{ marginTop: 8 }}>
@@ -240,7 +240,7 @@ export default function OcrSettings() {
 
         <View style={styles.note}>
           <Txt v="caption" color={colors.text2}>
-            • 키는 앱이나 폰이 아니라 구글 시트의 스크립트 속성에만 저장돼요. PIN을 아는 사람만 쓸 수 있어요.{'\n'}• 혹시 몰라 하루 {status?.dailyLimit ?? 30}번까지만 쓸 수 있어요 (스크립트 속성 OCR_DAILY_LIMIT로 바꿀 수 있어요).{'\n'}• 무료 모델은 보낸 영수증을 학습에 쓸 수 있어요.
+            • 키는 앱이나 폰이 아니라 구글 시트의 스크립트 속성에만 저장돼요. PIN을 아는 사람만 쓸 수 있어요.{'\n'}• 혹시 몰라 하루 {status?.dailyLimit ?? 30}번까지만 쓸 수 있어요 (스크립트 속성 OCR_DAILY_LIMIT로 바꿀 수 있어요).{'\n'}• 무료 AI는 보낸 사진을 학습에 쓸 수 있어요. Claude는 학습에 쓰지 않아요.
           </Txt>
         </View>
       </ScrollView>

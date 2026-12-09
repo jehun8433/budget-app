@@ -253,7 +253,7 @@ export interface PriceTagValue {
   promoPrice: number | null;
   promo: string; // '1+1', '2+1' 또는 ''
   store: string;
-  check?: boolean; // 두 AI가 같은 숫자를 못 읽음 → 확인 필요
+  check?: boolean; // 무료 AI 둘이 읽은 숫자가 달랐음 → 확인 필요
 }
 export interface PriceTagUnit {
   pay: number;

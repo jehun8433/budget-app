@@ -343,7 +343,7 @@ export default function PriceScreen() {
 
               {v.check && (
                 <Txt v="caption" color={colors.orange}>
-                  🟠 AI끼리 읽은 숫자가 달라요 · 가격표와 맞는지 확인해 주세요 (눌러서 고치기)
+                  🟠 숫자가 확실하지 않아요 · 가격표와 맞는지 봐 주세요 (눌러서 고치기)
                 </Txt>
               )}
             </Pressy>
@@ -393,7 +393,7 @@ export default function PriceScreen() {
       <Sheet visible={!!failed} onClose={() => setFailed(null)} title="가격표를 읽지 못했어요">
         <View style={{ gap: 10 }}>
           <Txt v="label" color={colors.text3}>
-            가격표가 화면에 크게, 숫자가 또렷하게 나오게 다시 찍어 주세요. 계속 안 되면 AI가 붐비는 중일 수 있어요. 그때는 ✏️ 직접 입력으로 비교할 수 있어요.
+            가격표가 크게, 숫자가 또렷하게 나오게 다시 찍어 주세요. 계속 안 되면 ✏️ 직접으로 넣어서 비교할 수 있어요.
           </Txt>
           {(failed ?? []).map((t, i) => (
             <Txt key={i} v="caption" color={colors.text4}>

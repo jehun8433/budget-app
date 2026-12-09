@@ -213,7 +213,7 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
     }
   };
 
-  // 영수증 사진 → AI 두 개로 읽기 → 칸 채우고 상세 화면으로
+  // 영수증·결제 알림 사진 → AI가 읽기 → 칸 채우고 상세 화면으로
   const readReceipt = async () => {
     setError('');
     const image = await pickReceiptImage();
@@ -290,7 +290,7 @@ export default function EntryEditor({ row, switcher, presetMethod, onCancel }: {
             <Pressy onPress={readReceipt} style={styles.receiptBtn} scale={0.97} haptic>
               <Ionicons name="camera-outline" size={18} color={colors.primary} />
               <Txt v="label" weight="700" color={colors.primary}>
-                영수증 찍어서 입력
+                영수증·결제 알림 사진으로 입력
               </Txt>
             </Pressy>
           )}
