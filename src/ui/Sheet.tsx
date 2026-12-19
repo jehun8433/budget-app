@@ -36,8 +36,14 @@ function useTyping(active: boolean, ref: { current: unknown }) {
     document.addEventListener('focusin', check);
     document.addEventListener('focusout', check);
     vv?.addEventListener('resize', measure);
+    vv?.addEventListener('resize', check);
     measure();
+    // 창이 열리자마자 첫 칸에 자동으로 커서가 가는 경우(autoFocus): 그 순간은 위 감시가 붙기 전이라 직접 확인
+    check();
+    const late = setTimeout(check, 350);
     return () => {
+      clearTimeout(late);
+      vv?.removeEventListener('resize', check);
       clearTimeout(timer);
       document.removeEventListener('focusin', check);
       document.removeEventListener('focusout', check);

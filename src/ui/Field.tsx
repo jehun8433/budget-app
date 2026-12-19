@@ -1,5 +1,6 @@
 import { Platform, StyleSheet, TextInput, View, type TextInputProps } from 'react-native';
 import Txt from './Txt';
+import { revealOnFocus } from './Sheet';
 import { colors, font, radius } from '../theme';
 
 /** 이름표 + 입력칸 */
@@ -17,6 +18,10 @@ export default function Field({ label, money, value, onChangeText, ...rest }: Te
           onChangeText={(t) => onChangeText?.(money ? t.replace(/[^0-9]/g, '') : t)}
           keyboardType={money ? 'number-pad' : rest.keyboardType}
           placeholderTextColor={colors.text4}
+          onFocus={(e) => {
+            revealOnFocus(e);
+            rest.onFocus?.(e);
+          }}
           style={[styles.input, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}]}
         />
         {money && (

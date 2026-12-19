@@ -76,7 +76,7 @@ function Body({ desc, fields, submitLabel = '추가', onClose, onSubmit }: Props
               placeholder={f.placeholder}
               placeholderTextColor={colors.text4}
               autoFocus={i === 0}
-            onFocus={revealOnFocus}
+              onFocus={revealOnFocus}
               keyboardType={f.numeric ? 'decimal-pad' : 'default'}
               maxLength={30}
               returnKeyType={i === fields.length - 1 ? 'done' : 'next'}
